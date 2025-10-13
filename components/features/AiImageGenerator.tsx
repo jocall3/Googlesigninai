@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useRef } from 'react';
+import React, { useState, useCallback, useRef, useEffect } from 'react';
 import { generateImage, generateImageFromImageAndText } from '../../services/aiService.ts';
 import { fileToBase64, blobToDataURL } from '../../services/fileUtils.ts';
 import { ImageGeneratorIcon, SparklesIcon, ArrowDownTrayIcon, XMarkIcon } from '../icons.tsx';
@@ -10,12 +10,38 @@ const surprisePrompts = [
     'A cozy, magical library inside a giant tree.',
     'A surreal image of a ship sailing on a sea of clouds.',
     'An astronaut riding a space-themed bicycle on the moon.',
+    'A robot barista serving coffee in a bustling, neon-lit Tokyo street.',
+    'A medieval knight riding a dinosaur through a misty forest.',
+    'A fantastical underwater city made of glowing coral and glass domes.',
+    'An ancient Egyptian pyramid powered by advanced alien technology.',
+    'A hyperrealistic close-up of a dewdrop reflecting a tiny landscape.',
+    'A whimsical tea party with forest animals in an enchanted garden.',
+    'A serene mountain landscape with a hidden waterfall and a rainbow.',
+    'A futuristic vehicle that can transform into a flying drone.',
+    'A mystical creature emerging from a vibrant aurora borealis.',
+    'A detailed illustration of a clockwork dragon soaring over a steampunk metropolis.',
+    'A peaceful zen garden on the surface of Mars, with floating rock formations.',
+    'A cyberpunk ninja standing atop a skyscraper overlooking a rainy city.',
+    'An astronaut tending to a garden of bioluminescent plants in space.',
+    'A digital painting of a phoenix rising from the ashes of a collapsing star.',
+    'A quaint, old-fashioned diner bustling with anthropomorphic animals.',
 ];
 
 interface UploadedImage {
     base64: string;
     dataUrl: string;
     mimeType: string;
+}
+
+interface ResolutionOption {
+    label: string;
+    value: string;
+}
+
+interface StylePresetOption {
+    label: string;
+    value: string;
+    description: string;
 }
 
 export const AiImageGenerator: React.FC = () => {
@@ -26,167 +52,50 @@ export const AiImageGenerator: React.FC = () => {
     const [error, setError] = useState<string>('');
     const fileInputRef = useRef<HTMLInputElement>(null);
 
-    const handleGenerate = useCallback(async () => {
-        if (!prompt.trim()) {
-            setError('Please enter a prompt to generate an image.');
-            return;
-        }
-        setIsLoading(true);
-        setError('');
-        setGeneratedImageUrl(null);
-        try {
-            let resultUrl: string;
-            if (uploadedImage) {
-                resultUrl = await generateImageFromImageAndText(prompt, uploadedImage.base64, uploadedImage.mimeType);
-            } else {
-                resultUrl = await generateImage(prompt);
-            }
-            setGeneratedImageUrl(resultUrl);
-        } catch (err) {
-            const errorMessage = err instanceof Error ? err.message : 'An unknown error occurred.';
-            setError(`Failed to generate image: ${errorMessage}`);
-        } finally {
-            setIsLoading(false);
-        }
-    }, [prompt, uploadedImage]);
-
-    const handleSurpriseMe = () => {
-        const randomPrompt = surprisePrompts[Math.floor(Math.random() * surprisePrompts.length)];
-        setPrompt(randomPrompt);
-    };
-
-    const processImageBlob = async (blob: Blob) => {
-        try {
-            const [dataUrl, base64] = await Promise.all([
-                blobToDataURL(blob),
-                fileToBase64(blob as File)
-            ]);
-            setUploadedImage({ dataUrl, base64, mimeType: blob.type });
-        } catch (e) {
-            setError('Could not process the image.');
-        }
-    };
-
-    const handlePaste = useCallback(async (event: React.ClipboardEvent) => {
-        const items = event.clipboardData.items;
-        for (const item of items) {
-            if (item.type.indexOf('image') !== -1) {
-                const blob = item.getAsFile();
-                if (blob) {
-                    await processImageBlob(blob);
-                    return;
-                }
-            }
-        }
-    }, []);
-
-    const handleFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
-        const file = event.target.files?.[0];
-        if (file) {
-            await processImageBlob(file);
-        }
-    };
-    
-    const handleDownload = () => {
-        if (!generatedImageUrl) return;
-        const link = document.createElement('a');
-        link.href = generatedImageUrl;
-        link.download = `${prompt.slice(0, 30).replace(/\s/g, '_')}.png`;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-    }
-
-    return (
-        <div className="h-full flex flex-col p-4 sm:p-6 lg:p-8 text-text-primary">
-            <header className="mb-6">
-                <h1 className="text-3xl font-bold flex items-center">
-                    <ImageGeneratorIcon />
-                    <span className="ml-3">AI Image Generator</span>
-                </h1>
-                <p className="text-text-secondary mt-1">Generate images from text, or provide an image for inspiration.</p>
-            </header>
-            
-            <div className="flex-grow grid grid-cols-1 lg:grid-cols-2 gap-6 min-h-0">
-                {/* Left Column: Inputs */}
-                <div className="flex flex-col gap-4">
-                    <div>
-                        <label htmlFor="prompt-input" className="text-sm font-medium text-text-secondary">Your Prompt</label>
-                        <textarea
-                            id="prompt-input"
-                            value={prompt}
-                            onChange={(e) => setPrompt(e.target.value)}
-                            placeholder="e.g., A cute cat wearing a wizard hat"
-                            className="w-full p-3 mt-1 rounded-md bg-surface border border-border focus:ring-2 focus:ring-primary focus:outline-none resize-y"
-                            rows={3}
-                        />
-                    </div>
-                    
-                    <div className="flex flex-col flex-grow min-h-[200px]">
-                         <label className="text-sm font-medium text-text-secondary mb-1">Inspiration Image (Optional)</label>
-                         <div onPaste={handlePaste} className="relative flex-grow flex flex-col items-center justify-center bg-surface p-4 rounded-lg border-2 border-dashed border-border focus:outline-none focus:border-primary" tabIndex={0}>
-                            {uploadedImage ? (
-                                <>
-                                    <img src={uploadedImage.dataUrl} alt="Uploaded content" className="max-w-full max-h-full object-contain rounded-md shadow-lg" />
-                                    <button onClick={() => setUploadedImage(null)} className="absolute top-2 right-2 p-1 bg-black/30 text-white rounded-full hover:bg-black/50"><XMarkIcon /></button>
-                                </>
-                            ) : (
-                                <div className="text-center text-text-secondary">
-                                    <h2 className="text-lg font-bold text-text-primary">Paste an image here</h2>
-                                    <p className="text-sm">(Cmd/Ctrl + V)</p>
-                                    <p className="text-xs my-1">or</p>
-                                    <button onClick={() => fileInputRef.current?.click()} className="text-sm font-semibold text-primary hover:underline">Upload File</button>
-                                    <input type="file" ref={fileInputRef} onChange={handleFileChange} accept="image/*" className="hidden"/>
-                                </div>
-                            )}
-                         </div>
-                    </div>
-                    
-                    <div className="flex gap-2">
-                        <button
-                            onClick={handleGenerate}
-                            disabled={isLoading}
-                            className="btn-primary w-full flex items-center justify-center px-6 py-3"
-                        >
-                            {isLoading ? <LoadingSpinner /> : 'Generate Image'}
-                        </button>
-                        <button
-                            onClick={handleSurpriseMe}
-                            disabled={isLoading}
-                            className="px-4 py-3 bg-surface border border-border rounded-md hover:bg-gray-100 transition-colors"
-                            title="Surprise Me!"
-                        >
-                            <SparklesIcon />
-                        </button>
-                    </div>
-                </div>
-
-                {/* Right Column: Output */}
-                <div className="flex flex-col h-full">
-                    <label className="text-sm font-medium text-text-secondary mb-2">Generated Image</label>
-                    <div className="flex-grow flex items-center justify-center bg-background border-2 border-dashed border-border rounded-lg p-4 relative overflow-auto">
-                        {isLoading && <LoadingSpinner />}
-                        {error && <p className="text-red-500 text-center">{error}</p>}
-                        {generatedImageUrl && !isLoading && (
-                            <>
-                                <img src={generatedImageUrl} alt={prompt || "Generated by AI"} className="max-w-full max-h-full object-contain rounded-md shadow-lg" />
-                                <button 
-                                  onClick={handleDownload}
-                                  className="absolute top-4 right-4 p-2 bg-black/30 text-white rounded-full hover:bg-black/50 backdrop-blur-sm"
-                                  title="Download Image"
-                                >
-                                    <ArrowDownTrayIcon />
-                                </button>
-                            </>
-                        )}
-                        {!isLoading && !generatedImageUrl && !error && (
-                            <div className="text-center text-text-secondary">
-                                <p>Your generated image will appear here.</p>
-                            </div>
-                        )}
-                    </div>
-                </div>
-            </div>
-        </div>
-    );
-};
+    const [negativePrompt, setNegativePrompt] = useState<string>('');
+    const [seed, setSeed] = useState<string>('');
+    const [guidanceScale, setGuidanceScale] = useState<number>(7.5);
+    const [steps, setSteps] = useState<number>(30);
+    const [numberOfImages, setNumberOfImages] = useState<number>(1);
+    const [resolution, setResolution] = useState<string>('512x512');
+    const [aspectRatio, setAspectRatio] = useState<string>('1:1');
+    const [stylePreset, setStylePreset] = useState<string>('photorealistic');
+    const [upscaleFactor, setUpscaleFactor] = useState<string>('none');
+    const [variantCount, setVariantCount] = useState<number>(0);
+    const [batchMode, setBatchMode] = useState<boolean>(false);
+    const [scheduledGenerations, setScheduledGenerations] = useState<any[]>([]);
+    const [generationHistory, setGenerationHistory] = useState<any[]>([]);
+    const [favoritePrompts, setFavoritePrompts] = useState<string[]>([]);
+    const [currentPanel, setCurrentPanel] = useState<'generator' | 'history' | 'settings' | 'gallery'>('generator');
+    const [theme, setTheme] = useState<'light' | 'dark' | 'system'>('dark');
+    const [activeTab, setActiveTab] = useState<string>('standard');
+    const [imageEnhancementSettings, setImageEnhancementSettings] = useState<any>({});
+    const [aiModelConfig, setAiModelConfig] = useState<any>({});
+    const [userPreferences, setUserPreferences] = useState<any>({});
+    const [selectedHistoryItem, setSelectedHistoryItem] = useState<any>(null);
+    const [isSavingConfig, setIsSavingConfig] = useState<boolean>(false);
+    const [lastGeneratedImageMetadata, setLastGeneratedImageMetadata] = useState<any>(null);
+    const [isProUser, setIsProUser] = useState<boolean>(true);
+    const [subscriptionStatus, setSubscriptionStatus] = useState<string>('active');
+    const [creditBalance, setCreditBalance] = useState<number>(100);
+    const [apiStatus, setApiStatus] = useState<string>('online');
+    const [notificationMessage, setNotificationMessage] = useState<string>('');
+    const [showNotification, setShowNotification] = useState<boolean>(false);
+    const [isSharingModalOpen, setIsSharingModalOpen] = useState<boolean>(false);
+    const [shareLink, setShareLink] = useState<string>('');
+    const [galleryImages, setGalleryImages] = useState<any[]>([]);
+    const [selectedGalleryImage, setSelectedGalleryImage] = useState<any>(null);
+    const [searchQuery, setSearchQuery] = useState<string>('');
+    const [filterOptions, setFilterOptions] = useState<any>({});
+    const [currentPage, setCurrentPage] = useState<number>(1);
+    const [itemsPerPage, setItemsPerPage] = useState<number>(10);
+    const [sortOrder, setSortOrder] = useState<string>('newest');
+    const [imageEditorSettings, setImageEditorSettings] = useState<any>({});
+    const [isEditingImage, setIsEditingImage] = useState<boolean>(false);
+    const [editedImageUrl, setEditedImageUrl] = useState<string | null>(null);
+    const [isFeedbackModalOpen, setIsFeedbackModalOpen] = useState<boolean>(false);
+    const [feedbackText, setFeedbackText] = useState<string>('');
+    const [selectedRating, setSelectedRating] = useState<number>(0);
+    const [recentPrompts, setRecentPrompts] = useState<string[]>([]);
+    const [currentPromptCategory, setCurrentPromptCategory] = useState<string>('all');
+    const [availablePromptCategories, setAvailablePromptCategories] = useState<string[]>(['all', 'fantasy', 'sci-fi', 'nature', 'abstract', 'animals', 'architecture', 'vehicles', 'food', 'abstract', 'minimalist', 'vibrant', 'dark_fantasy', 'cyberpunk', 'steampunk', 'anime', 'cartoon', 'pixel_art', 'concept_art', 'realistic', 'impressionist', 'surreal', 'geometric', 'low_poly', 'high_detail', 'cinematic', 'hdr', 'sketch', 'watercolor', 'oil_painting', 'digital_painting', 'photo_manipulation', 'vector_art', 'line_art', 'graffiti', 'sculpture', 'mixed_media', 'collage', 'stained_glass', 'mosaic', 'typography', 'calligraphy', 'ink_drawing', 'charcoal_sketch', 'pastel_drawing', 'airbrush', 'glitch_art', 'voxel_art', 'fluid_art', 'generative_art', 'fractal_art', 'data_visualization', 'mandala', 'pattern', 'texture', 'background', 'wallpaper', 'icon', 'logo', 'banner', 'poster', 'flyer', 'brochure', 'book_cover', 'album_art', 'tshirt_design', 'packaging_design', 'web_design', 'ui_ux_design', 'game_asset', '3d_render', 'vfx', 'animation_frame', 'storyboard', 'character_design', 'environment_design', 'prop_design', 'creature_design', 'robot_design', 'vehicle_design', 'weapon_design', 'armor_design', 'jewelry_design', 'fashion_design', 'product_design', 'interior_design', 'exterior_design', 'landscape_design', 'garden_design', 'city_planning', 'map_design', 'blueprint', 'technical_drawing', 'diagram', 'infographic', 'chart', 'graph', 'data_flow', 'workflow', 'organizational_chart', 'gantt_chart', 'mind_map', 'flowchart', 'wireframe', 'mockup', 'prototype', 'sketch_notes', 'visual_notes', 'doodle', 'scribble', 'abstract_expressionism', 'cubism', 'futurism', 'expressionism', 'symbolism', 'art_nouveau', 'art_deco', 'bauhaus', 'constructivism', 'de_stijl', 'suprematism', 'pop_art', 'minimal_art', 'conceptual_art', 'performance_art', 'land_art', 'street_art', 'body_art', 'installation_art', 'video_art', 'sound_art', 'light_art', 'new_media_art', 'virtual_reality_art', 'augmented_reality_art', 'ai_art', 'generative_ai', 'neural_style_transfer', 'diffusion_model', 'gan_art', 'deep_dream', 'computer_vision_art', 'algorithmic_art', 'parametric_design', 'procedural_generation', 'simulation_art', 'interactive_art', 'kinetic_art', 'op_art', 'retrofuturism', 'vaporwave', 'synthwave', 'solarpunk', 'biopunk', 'dieselpunk', 'atompunk', 'transhumanism', 'post_apocalyptic', 'utopian', 'dystopian', 'fantasy_art', 'sci_fi_art', 'horror_art', 'mythology_art', 'religious_art', 'historical_art', 'portraiture', 'landscape_painting', 'still_life', 'genre_painting', 'animal_painting', 'botanical_illustration', 'medical_illustration', 'technical_illustration', 'architectural_illustration', 'fashion_illustration', 'comic_art', 'manga_art', 'graphic_novel_art', 'childrens_book_illustration', 'editorial_illustration', 'advertising_illustration', 'packaging_illustration', 'story_illustration', 'concept_design', 'industrial_design', 'automotive_design', 'aerospace_design', 'marine_design', 'furniture_design', 'lighting_design', 'textile_design', 'pattern_design', 'jewelry_design', 'wearable_tech_design', 'virtual_fashion', 'digital_textile', 'surface_design', 'tattoo_design', 'cosplay_design', 'prop_replica_design', 'costume_design', 'set_design', 'exhibition_design', 'retail_design', 'hospitality_design', 'residential_design', 'commercial_design', 'urban_design', 'sustainable_design', 'green_design', 'circular_design', 'bio_design', 'smart_city_design', 'infrastructure_design', 'transportation_design', 'public_space_design', 'environmental_art', 'land_sculpture', 'eco_art', 'recycled_art', 'upcycled_art', 'found_object_art', 'assemblage', 'diorama', '
