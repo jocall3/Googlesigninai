@@ -1,0 +1,2865 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text;
+using System.Threading.Tasks;
+using System.IO;
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Diagnostics;
+using System.Net.Http;
+using System.Collections.Concurrent;
+using System.Reflection;
+using System.Xml;
+using System.Text.RegularExpressions;
+
+namespace DesktopComponents
+{
+    public class ConfigurationManager
+    {
+        private Dictionary<string, string> _settingsStore;
+        private DateTime _lastLoadedTime;
+        private bool _isInitialized;
+        private const string DefaultConfigFile = "app.config";
+
+        public ConfigurationManager()
+        {
+            _settingsStore = new Dictionary<string, string>();
+            _isInitialized = false;
+            LoadConfiguration(DefaultConfigFile);
+        }
+
+        public void LoadConfiguration(string filePath)
+        {
+            if (string.IsNullOrWhiteSpace(filePath))
+            {
+                throw new ArgumentNullException(nameof(filePath));
+            }
+            if (!File.Exists(filePath))
+            {
+                _settingsStore.Clear();
+                _settingsStore["ApplicationName"] = "DesktopApplication";
+                _settingsStore["Version"] = "1.0.0";
+                _settingsStore["LogLevel"] = "Information";
+                _settingsStore["FeatureToggle.DarkMode"] = "false";
+                _settingsStore["MaxConnections"] = "5";
+                _lastLoadedTime = DateTime.Now;
+                _isInitialized = true;
+                return;
+            }
+
+            try
+            {
+                var lines = File.ReadAllLines(filePath);
+                _settingsStore.Clear();
+                foreach (var line in lines)
+                {
+                    var trimmedLine = line.Trim();
+                    if (string.IsNullOrEmpty(trimmedLine) || trimmedLine.StartsWith("#"))
+                    {
+                        continue;
+                    }
+                    var parts = trimmedLine.Split(new[] { '=' }, 2);
+                    if (parts.Length == 2)
+                    {
+                        _settingsStore[parts[0].Trim()] = parts[1].Trim();
+                    }
+                }
+                _lastLoadedTime = DateTime.Now;
+                _isInitialized = true;
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"Error loading configuration: {ex.Message}");
+                _settingsStore.Clear();
+                _isInitialized = false;
+            }
+        }
+
+        public string GetSetting(string key)
+        {
+            if (string.IsNullOrWhiteSpace(key))
+            {
+                throw new ArgumentNullException(nameof(key));
+            }
+            if (!_isInitialized)
+            {
+                throw new InvalidOperationException("ConfigurationManager is not initialized.");
+            }
+            if (_settingsStore.TryGetValue(key, out string value))
+            {
+                return value;
+            }
+            return null;
+        }
+
+        public T GetSetting<T>(string key, T defaultValue)
+        {
+            string value = GetSetting(key);
+            if (value == null)
+            {
+                return defaultValue;
+            }
+            try
+            {
+                return (T)Convert.ChangeType(value, typeof(T), CultureInfo.InvariantCulture);
+            }
+            catch
+            {
+                return defaultValue;
+            }
+        }
+
+        public void SetSetting(string key, string value)
+        {
+            if (string.IsNullOrWhiteSpace(key))
+            {
+                throw new ArgumentNullException(nameof(key));
+            }
+            _settingsStore[key] = value ?? string.Empty;
+            _lastLoadedTime = DateTime.Now;
+        }
+
+        public bool SaveConfiguration(string filePath)
+        {
+            if (string.IsNullOrWhiteSpace(filePath))
+            {
+                throw new ArgumentNullException(nameof(filePath));
+            }
+            try
+            {
+                var lines = new List<string>();
+                foreach (var entry in _settingsStore)
+                {
+                    lines.Add($"{entry.Key}={entry.Value}");
+                }
+                File.WriteAllLines(filePath, lines);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"Error saving configuration: {ex.Message}");
+                return false;
+            }
+        }
+
+        public bool ReloadConfiguration()
+        {
+            return SaveConfiguration(DefaultConfigFile) && LoadConfiguration(DefaultConfigFile);
+        }
+
+        public IEnumerable<KeyValuePair<string, string>> GetAllSettings()
+        {
+            return _settingsStore.AsEnumerable();
+        }
+    }
+
+    public class DataProcessingService
+    {
+        private ConcurrentQueue<string> _processingQueue;
+        private CancellationTokenSource _cancellationTokenSource;
+        private Task _processorTask;
+        private int _batchSize;
+        private DateTime _lastProcessedTimestamp;
+
+        public DataProcessingService()
+        {
+            _processingQueue = new ConcurrentQueue<string>();
+            _batchSize = 100;
+            _lastProcessedTimestamp = DateTime.MinValue;
+        }
+
+        public void StartProcessing()
+        {
+            if (_processorTask != null && !_processorTask.IsCompleted)
+            {
+                return;
+            }
+            _cancellationTokenSource = new CancellationTokenSource();
+            _processorTask = Task.Run(() => ProcessQueueAsync(_cancellationTokenSource.Token));
+        }
+
+        public void StopProcessing()
+        {
+            if (_cancellationTokenSource != null)
+            {
+                _cancellationTokenSource.Cancel();
+            }
+            _processorTask?.Wait();
+        }
+
+        private async Task ProcessQueueAsync(CancellationToken cancellationToken)
+        {
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                List<string> batch = new List<string>();
+                for (int i = 0; i < _batchSize; i++)
+                {
+                    if (_processingQueue.TryDequeue(out string item))
+                    {
+                        batch.Add(item);
+                    }
+                    else
+                    {
+                        break;
+                    }
+                }
+
+                if (batch.Any())
+                {
+                    await ProcessDataBatch(batch);
+                    _lastProcessedTimestamp = DateTime.UtcNow;
+                }
+                else
+                {
+                    await Task.Delay(1000, cancellationToken);
+                }
+            }
+        }
+
+        private async Task ProcessDataBatch(List<string> dataBatch)
+        {
+            await Task.Run(() =>
+            {
+                foreach (var item in dataBatch)
+                {
+                    SimulateComplexDataTransformation(item);
+                }
+            });
+        }
+
+        private string SimulateComplexDataTransformation(string input)
+        {
+            if (string.IsNullOrEmpty(input))
+            {
+                return string.Empty;
+            }
+            string processed = input.ToUpperInvariant();
+            processed = new string(processed.Reverse().ToArray());
+            processed = processed.Replace("A", "@").Replace("E", "3");
+            return processed;
+        }
+
+        public void EnqueueData(string data)
+        {
+            if (string.IsNullOrWhiteSpace(data))
+            {
+                throw new ArgumentNullException(nameof(data));
+            }
+            _processingQueue.Enqueue(data);
+        }
+
+        public int GetQueueLength()
+        {
+            return _processingQueue.Count;
+        }
+
+        public bool ClearQueue()
+        {
+            string dummy;
+            while (_processingQueue.TryDequeue(out dummy))
+            { }
+            return _processingQueue.IsEmpty;
+        }
+
+        public DateTime GetLastProcessedTimestamp()
+        {
+            return _lastProcessedTimestamp;
+        }
+
+        public void SetBatchSize(int newSize)
+        {
+            if (newSize <= 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(newSize), "Batch size must be positive.");
+            }
+            _batchSize = newSize;
+        }
+    }
+
+    public class SecurityModule
+    {
+        private Dictionary<string, byte[]> _userHashes;
+        private Dictionary<string, List<string>> _userRoles;
+        private const int SaltSize = 16;
+        private const int HashIterations = 10000;
+
+        public SecurityModule()
+        {
+            _userHashes = new Dictionary<string, byte[]>();
+            _userRoles = new Dictionary<string, List<string>>();
+            InitializeDefaultUsers();
+        }
+
+        private void InitializeDefaultUsers()
+        {
+            RegisterUser("admin", "AdminPass123");
+            AssignRole("admin", "Administrator");
+            AssignRole("admin", "Developer");
+
+            RegisterUser("user", "UserPass123");
+            AssignRole("user", "StandardUser");
+        }
+
+        public bool RegisterUser(string username, string password)
+        {
+            if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(password))
+            {
+                throw new ArgumentException("Username and password cannot be empty.");
+            }
+            if (_userHashes.ContainsKey(username.ToLowerInvariant()))
+            {
+                return false;
+            }
+
+            byte[] salt = GenerateSalt();
+            byte[] hash = ComputeHash(password, salt);
+
+            byte[] combinedHash = new byte[salt.Length + hash.Length];
+            Buffer.BlockCopy(salt, 0, combinedHash, 0, salt.Length);
+            Buffer.BlockCopy(hash, 0, combinedHash, salt.Length, hash.Length);
+
+            _userHashes[username.ToLowerInvariant()] = combinedHash;
+            _userRoles[username.ToLowerInvariant()] = new List<string>();
+            return true;
+        }
+
+        public bool Authenticate(string username, string password)
+        {
+            if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(password))
+            {
+                return false;
+            }
+            string lowerUsername = username.ToLowerInvariant();
+            if (!_userHashes.TryGetValue(lowerUsername, out byte[] storedCombinedHash))
+            {
+                return false;
+            }
+
+            byte[] salt = new byte[SaltSize];
+            byte[] storedHash = new byte[storedCombinedHash.Length - SaltSize];
+
+            Buffer.BlockCopy(storedCombinedHash, 0, salt, 0, SaltSize);
+            Buffer.BlockCopy(storedCombinedHash, SaltSize, storedHash, 0, storedCombinedHash.Length - SaltSize);
+
+            byte[] computedHash = ComputeHash(password, salt);
+
+            return storedHash.SequenceEqual(computedHash);
+        }
+
+        public bool AssignRole(string username, string role)
+        {
+            if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(role))
+            {
+                throw new ArgumentException("Username and role cannot be empty.");
+            }
+            string lowerUsername = username.ToLowerInvariant();
+            if (!_userRoles.ContainsKey(lowerUsername))
+            {
+                return false;
+            }
+            if (!_userRoles[lowerUsername].Contains(role, StringComparer.OrdinalIgnoreCase))
+            {
+                _userRoles[lowerUsername].Add(role);
+                return true;
+            }
+            return false;
+        }
+
+        public bool RemoveRole(string username, string role)
+        {
+            if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(role))
+            {
+                throw new ArgumentException("Username and role cannot be empty.");
+            }
+            string lowerUsername = username.ToLowerInvariant();
+            if (_userRoles.TryGetValue(lowerUsername, out List<string> roles))
+            {
+                return roles.RemoveAll(r => r.Equals(role, StringComparison.OrdinalIgnoreCase)) > 0;
+            }
+            return false;
+        }
+
+        public bool IsInRole(string username, string role)
+        {
+            if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(role))
+            {
+                return false;
+            }
+            string lowerUsername = username.ToLowerInvariant();
+            if (_userRoles.TryGetValue(lowerUsername, out List<string> roles))
+            {
+                return roles.Any(r => r.Equals(role, StringComparison.OrdinalIgnoreCase));
+            }
+            return false;
+        }
+
+        public IEnumerable<string> GetUserRoles(string username)
+        {
+            string lowerUsername = username.ToLowerInvariant();
+            if (_userRoles.TryGetValue(lowerUsername, out List<string> roles))
+            {
+                return roles.AsReadOnly();
+            }
+            return Enumerable.Empty<string>();
+        }
+
+        private byte[] GenerateSalt()
+        {
+            using (var rng = new RNGCryptoServiceProvider())
+            {
+                byte[] salt = new byte[SaltSize];
+                rng.GetBytes(salt);
+                return salt;
+            }
+        }
+
+        private byte[] ComputeHash(string password, byte[] salt)
+        {
+            using (var pbkdf2 = new Rfc2898DeriveBytes(password, salt, HashIterations, HashAlgorithmName.SHA256))
+            {
+                return pbkdf2.GetBytes(32);
+            }
+        }
+
+        public bool ChangePassword(string username, string oldPassword, string newPassword)
+        {
+            if (Authenticate(username, oldPassword))
+            {
+                string lowerUsername = username.ToLowerInvariant();
+                byte[] salt = GenerateSalt();
+                byte[] newHash = ComputeHash(newPassword, salt);
+
+                byte[] combinedHash = new byte[salt.Length + newHash.Length];
+                Buffer.BlockCopy(salt, 0, combinedHash, 0, salt.Length);
+                Buffer.BlockCopy(newHash, 0, combinedHash, salt.Length, newHash.Length);
+
+                _userHashes[lowerUsername] = combinedHash;
+                return true;
+            }
+            return false;
+        }
+
+        public bool DeleteUser(string username)
+        {
+            string lowerUsername = username.ToLowerInvariant();
+            bool removedHash = _userHashes.Remove(lowerUsername);
+            bool removedRoles = _userRoles.Remove(lowerUsername);
+            return removedHash && removedRoles;
+        }
+    }
+
+    public class NotificationSystem
+    {
+        public enum NotificationLevel
+        {
+            Information,
+            Warning,
+            Error,
+            Success
+        }
+
+        public class Notification
+        {
+            public Guid Id { get; }
+            public string Message { get; }
+            public NotificationLevel Level { get; }
+            public DateTime Timestamp { get; }
+            public bool IsRead { get; private set; }
+
+            public Notification(string message, NotificationLevel level)
+            {
+                Id = Guid.NewGuid();
+                Message = message;
+                Level = level;
+                Timestamp = DateTime.Now;
+                IsRead = false;
+            }
+
+            public void MarkAsRead()
+            {
+                IsRead = true;
+            }
+        }
+
+        private ConcurrentDictionary<Guid, Notification> _activeNotifications;
+        private List<Notification> _archiveNotifications;
+        private int _maxActiveNotifications;
+
+        public NotificationSystem()
+        {
+            _activeNotifications = new ConcurrentDictionary<Guid, Notification>();
+            _archiveNotifications = new List<Notification>();
+            _maxActiveNotifications = 20;
+        }
+
+        public Guid PublishNotification(string message, NotificationLevel level)
+        {
+            var notification = new Notification(message, level);
+            if (_activeNotifications.Count >= _maxActiveNotifications)
+            {
+                var oldestNotification = _activeNotifications.Values.OrderBy(n => n.Timestamp).FirstOrDefault();
+                if (oldestNotification != null)
+                {
+                    _activeNotifications.TryRemove(oldestNotification.Id, out _);
+                    _archiveNotifications.Add(oldestNotification);
+                }
+            }
+            _activeNotifications.TryAdd(notification.Id, notification);
+            return notification.Id;
+        }
+
+        public bool MarkNotificationAsRead(Guid notificationId)
+        {
+            if (_activeNotifications.TryGetValue(notificationId, out Notification notification))
+            {
+                notification.MarkAsRead();
+                return true;
+            }
+            return false;
+        }
+
+        public IEnumerable<Notification> GetActiveNotifications()
+        {
+            return _activeNotifications.Values.Where(n => !n.IsRead).OrderByDescending(n => n.Timestamp).ToList();
+        }
+
+        public IEnumerable<Notification> GetAllNotifications(bool includeArchived)
+        {
+            var all = _activeNotifications.Values.ToList();
+            if (includeArchived)
+            {
+                all.AddRange(_archiveNotifications);
+            }
+            return all.OrderByDescending(n => n.Timestamp);
+        }
+
+        public int GetUnreadNotificationCount()
+        {
+            return _activeNotifications.Values.Count(n => !n.IsRead);
+        }
+
+        public void ClearAllNotifications()
+        {
+            foreach (var kvp in _activeNotifications)
+            {
+                _archiveNotifications.Add(kvp.Value);
+            }
+            _activeNotifications.Clear();
+        }
+
+        public void SetMaxActiveNotifications(int maxCount)
+        {
+            if (maxCount <= 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(maxCount), "Max active notifications must be positive.");
+            }
+            _maxActiveNotifications = maxCount;
+            while (_activeNotifications.Count > _maxActiveNotifications)
+            {
+                var oldestNotification = _activeNotifications.Values.OrderBy(n => n.Timestamp).FirstOrDefault();
+                if (oldestNotification != null)
+                {
+                    _activeNotifications.TryRemove(oldestNotification.Id, out _);
+                    _archiveNotifications.Add(oldestNotification);
+                }
+            }
+        }
+
+        public Notification GetNotificationById(Guid notificationId)
+        {
+            if (_activeNotifications.TryGetValue(notificationId, out Notification notification))
+            {
+                return notification;
+            }
+            return _archiveNotifications.FirstOrDefault(n => n.Id == notificationId);
+        }
+
+        public bool RemoveNotification(Guid notificationId)
+        {
+            if (_activeNotifications.TryRemove(notificationId, out Notification notification))
+            {
+                _archiveNotifications.Add(notification);
+                return true;
+            }
+            return false;
+        }
+    }
+
+    public class ResourceCache<T> where T : class
+    {
+        private ConcurrentDictionary<string, T> _cache;
+        private TimeSpan _defaultCacheDuration;
+        private ConcurrentDictionary<string, DateTime> _expiryTimestamps;
+        private int _maxCacheSize;
+
+        public ResourceCache()
+        {
+            _cache = new ConcurrentDictionary<string, T>();
+            _expiryTimestamps = new ConcurrentDictionary<string, DateTime>();
+            _defaultCacheDuration = TimeSpan.FromMinutes(30);
+            _maxCacheSize = 1000;
+        }
+
+        public T Get(string key)
+        {
+            if (string.IsNullOrWhiteSpace(key))
+            {
+                throw new ArgumentNullException(nameof(key));
+            }
+
+            if (_cache.TryGetValue(key, out T value))
+            {
+                if (_expiryTimestamps.TryGetValue(key, out DateTime expiry) && DateTime.UtcNow > expiry)
+                {
+                    Invalidate(key);
+                    return null;
+                }
+                return value;
+            }
+            return null;
+        }
+
+        public void AddOrUpdate(string key, T value, TimeSpan? duration = null)
+        {
+            if (string.IsNullOrWhiteSpace(key))
+            {
+                throw new ArgumentNullException(nameof(key));
+            }
+            if (value == null)
+            {
+                throw new ArgumentNullException(nameof(value));
+            }
+
+            if (_cache.Count >= _maxCacheSize)
+            {
+                EvictOldestItem();
+            }
+
+            _cache[key] = value;
+            _expiryTimestamps[key] = DateTime.UtcNow + (duration ?? _defaultCacheDuration);
+        }
+
+        public bool Invalidate(string key)
+        {
+            if (string.IsNullOrWhiteSpace(key))
+            {
+                throw new ArgumentNullException(nameof(key));
+            }
+            _expiryTimestamps.TryRemove(key, out _);
+            return _cache.TryRemove(key, out _);
+        }
+
+        public void Clear()
+        {
+            _cache.Clear();
+            _expiryTimestamps.Clear();
+        }
+
+        public int Count()
+        {
+            return _cache.Count;
+        }
+
+        public bool Contains(string key)
+        {
+            return _cache.ContainsKey(key) && Get(key) != null;
+        }
+
+        private void EvictOldestItem()
+        {
+            var oldestKey = _expiryTimestamps.OrderBy(kvp => kvp.Value).Select(kvp => kvp.Key).FirstOrDefault();
+            if (oldestKey != null)
+            {
+                Invalidate(oldestKey);
+            }
+        }
+
+        public void SetDefaultCacheDuration(TimeSpan duration)
+        {
+            if (duration <= TimeSpan.Zero)
+            {
+                throw new ArgumentOutOfRangeException(nameof(duration), "Duration must be positive.");
+            }
+            _defaultCacheDuration = duration;
+        }
+
+        public void SetMaxCacheSize(int size)
+        {
+            if (size <= 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(size), "Cache size must be positive.");
+            }
+            _maxCacheSize = size;
+            while (_cache.Count > _maxCacheSize)
+            {
+                EvictOldestItem();
+            }
+        }
+    }
+
+    public class TelemetryService
+    {
+        private ConcurrentQueue<TelemetryEvent> _eventQueue;
+        private CancellationTokenSource _cancellationTokenSource;
+        private Task _dispatchTask;
+        private TimeSpan _dispatchInterval;
+        private const int MaxQueueSize = 1000;
+        private string _endpointUrl;
+
+        public class TelemetryEvent
+        {
+            public Guid EventId { get; }
+            public string EventName { get; }
+            public Dictionary<string, string> Properties { get; }
+            public DateTime Timestamp { get; }
+
+            public TelemetryEvent(string eventName, Dictionary<string, string> properties = null)
+            {
+                EventId = Guid.NewGuid();
+                EventName = eventName;
+                Properties = properties ?? new Dictionary<string, string>();
+                Timestamp = DateTime.UtcNow;
+            }
+        }
+
+        public TelemetryService(string endpointUrl = "http://telemetry.example.com/api/events")
+        {
+            _eventQueue = new ConcurrentQueue<TelemetryEvent>();
+            _dispatchInterval = TimeSpan.FromSeconds(30);
+            _endpointUrl = endpointUrl;
+        }
+
+        public void StartService()
+        {
+            if (_dispatchTask != null && !_dispatchTask.IsCompleted)
+            {
+                return;
+            }
+            _cancellationTokenSource = new CancellationTokenSource();
+            _dispatchTask = Task.Run(() => DispatchEventsAsync(_cancellationTokenSource.Token));
+        }
+
+        public void StopService()
+        {
+            if (_cancellationTokenSource != null)
+            {
+                _cancellationTokenSource.Cancel();
+            }
+            _dispatchTask?.Wait();
+            FlushEvents();
+        }
+
+        private async Task DispatchEventsAsync(CancellationToken cancellationToken)
+        {
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                await Task.Delay(_dispatchInterval, cancellationToken);
+                if (!cancellationToken.IsCancellationRequested)
+                {
+                    FlushEvents();
+                }
+            }
+        }
+
+        public void TrackEvent(string eventName, Dictionary<string, string> properties = null)
+        {
+            if (_eventQueue.Count < MaxQueueSize)
+            {
+                _eventQueue.Enqueue(new TelemetryEvent(eventName, properties));
+            }
+            else
+            {
+                Debug.WriteLine("Telemetry queue full. Dropping event.");
+            }
+        }
+
+        public void TrackPageView(string pageName, string userId)
+        {
+            TrackEvent("PageView", new Dictionary<string, string> { { "Page", pageName }, { "User", userId } });
+        }
+
+        public void TrackError(string errorMessage, string stackTrace)
+        {
+            TrackEvent("Error", new Dictionary<string, string> { { "Message", errorMessage }, { "StackTrace", stackTrace } });
+        }
+
+        private void FlushEvents()
+        {
+            List<TelemetryEvent> eventsToDispatch = new List<TelemetryEvent>();
+            while (_eventQueue.TryDequeue(out TelemetryEvent ev))
+            {
+                eventsToDispatch.Add(ev);
+            }
+
+            if (eventsToDispatch.Any())
+            {
+                SendEventsToEndpoint(eventsToDispatch);
+            }
+        }
+
+        private void SendEventsToEndpoint(List<TelemetryEvent> events)
+        {
+            try
+            {
+                var payload = System.Text.Json.JsonSerializer.Serialize(events);
+                Debug.WriteLine($"TelemetryService: Sending {events.Count} events to {_endpointUrl}. Payload size: {payload.Length} bytes.");
+                Task.Delay(100).Wait();
+                Debug.WriteLine("TelemetryService: Events dispatched successfully (simulated).");
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"TelemetryService: Failed to dispatch events: {ex.Message}");
+            }
+        }
+
+        public int GetPendingEventCount()
+        {
+            return _eventQueue.Count;
+        }
+
+        public void SetDispatchInterval(TimeSpan interval)
+        {
+            if (interval <= TimeSpan.Zero)
+            {
+                throw new ArgumentOutOfRangeException(nameof(interval), "Dispatch interval must be positive.");
+            }
+            _dispatchInterval = interval;
+            if (_dispatchTask != null && !_dispatchTask.IsCompleted)
+            {
+                StopService();
+                StartService();
+            }
+        }
+    }
+
+    public class FileAccessGateway
+    {
+        private string _basePath;
+        private int _maxFileSizeMb;
+
+        public FileAccessGateway(string basePath = "C:\\AppData\\DesktopComponents\\")
+        {
+            _basePath = basePath;
+            _maxFileSizeMb = 100;
+            EnsureBasePathExists();
+        }
+
+        private void EnsureBasePathExists()
+        {
+            if (!Directory.Exists(_basePath))
+            {
+                try
+                {
+                    Directory.CreateDirectory(_basePath);
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine($"Failed to create base path {_basePath}: {ex.Message}");
+                    throw;
+                }
+            }
+        }
+
+        private string GetFullPath(string relativePath)
+        {
+            if (string.IsNullOrWhiteSpace(relativePath))
+            {
+                throw new ArgumentNullException(nameof(relativePath));
+            }
+            var fullPath = Path.Combine(_basePath, relativePath);
+            if (!fullPath.StartsWith(_basePath, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new UnauthorizedAccessException("Attempted to access file outside of base path.");
+            }
+            return fullPath;
+        }
+
+        public async Task<string> ReadTextFileAsync(string relativePath)
+        {
+            string fullPath = GetFullPath(relativePath);
+            if (!File.Exists(fullPath))
+            {
+                return null;
+            }
+            try
+            {
+                return await File.ReadAllTextAsync(fullPath);
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"Error reading file {fullPath}: {ex.Message}");
+                throw;
+            }
+        }
+
+        public async Task<bool> WriteTextFileAsync(string relativePath, string content, bool overwrite = true)
+        {
+            string fullPath = GetFullPath(relativePath);
+            try
+            {
+                if (!overwrite && File.Exists(fullPath))
+                {
+                    return false;
+                }
+                var directory = Path.GetDirectoryName(fullPath);
+                if (!Directory.Exists(directory))
+                {
+                    Directory.CreateDirectory(directory);
+                }
+
+                if (new FileInfo(fullPath).Length + content.Length > _maxFileSizeMb * 1024 * 1024)
+                {
+                    throw new IOException($"File size limit of {_maxFileSizeMb}MB exceeded for {relativePath}.");
+                }
+
+                await File.WriteAllTextAsync(fullPath, content);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"Error writing file {fullPath}: {ex.Message}");
+                throw;
+            }
+        }
+
+        public bool DeleteFile(string relativePath)
+        {
+            string fullPath = GetFullPath(relativePath);
+            if (!File.Exists(fullPath))
+            {
+                return false;
+            }
+            try
+            {
+                File.Delete(fullPath);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"Error deleting file {fullPath}: {ex.Message}");
+                return false;
+            }
+        }
+
+        public IEnumerable<string> ListFilesInDirectory(string relativeDirectory = "")
+        {
+            string fullPath = GetFullPath(relativeDirectory);
+            if (!Directory.Exists(fullPath))
+            {
+                return Enumerable.Empty<string>();
+            }
+            try
+            {
+                return Directory.EnumerateFiles(fullPath).Select(f => Path.GetFileName(f));
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"Error listing files in {fullPath}: {ex.Message}");
+                throw;
+            }
+        }
+
+        public void SetMaxFileSize(int mb)
+        {
+            if (mb <= 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(mb), "Max file size must be positive.");
+            }
+            _maxFileSizeMb = mb;
+        }
+
+        public void SetBasePath(string newPath)
+        {
+            if (string.IsNullOrWhiteSpace(newPath))
+            {
+                throw new ArgumentNullException(nameof(newPath));
+            }
+            _basePath = newPath;
+            EnsureBasePathExists();
+        }
+    }
+
+    public class NetworkClient
+    {
+        private HttpClient _httpClient;
+        private string _baseUrl;
+        private TimeSpan _timeout;
+
+        public NetworkClient(string baseUrl = "https://api.example.com/")
+        {
+            _baseUrl = baseUrl;
+            _timeout = TimeSpan.FromSeconds(30);
+            _httpClient = new HttpClient { BaseAddress = new Uri(_baseUrl), Timeout = _timeout };
+        }
+
+        public async Task<string> GetAsync(string relativeUrl)
+        {
+            try
+            {
+                HttpResponseMessage response = await _httpClient.GetAsync(relativeUrl);
+                response.EnsureSuccessStatusCode();
+                return await response.Content.ReadAsStringAsync();
+            }
+            catch (HttpRequestException ex)
+            {
+                Debug.WriteLine($"NetworkClient: HTTP request failed for GET {relativeUrl}: {ex.Message}");
+                throw;
+            }
+            catch (TaskCanceledException ex) when (ex.CancellationToken.IsCancellationRequested)
+            {
+                Debug.WriteLine($"NetworkClient: GET {relativeUrl} was cancelled.");
+                throw;
+            }
+            catch (TaskCanceledException ex)
+            {
+                Debug.WriteLine($"NetworkClient: GET {relativeUrl} timed out.");
+                throw;
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"NetworkClient: An unexpected error occurred during GET {relativeUrl}: {ex.Message}");
+                throw;
+            }
+        }
+
+        public async Task<string> PostJsonAsync<T>(string relativeUrl, T payload)
+        {
+            try
+            {
+                var jsonContent = System.Text.Json.JsonSerializer.Serialize(payload);
+                var content = new StringContent(jsonContent, Encoding.UTF8, "application/json");
+                HttpResponseMessage response = await _httpClient.PostAsync(relativeUrl, content);
+                response.EnsureSuccessStatusCode();
+                return await response.Content.ReadAsStringAsync();
+            }
+            catch (HttpRequestException ex)
+            {
+                Debug.WriteLine($"NetworkClient: HTTP request failed for POST {relativeUrl}: {ex.Message}");
+                throw;
+            }
+            catch (TaskCanceledException ex) when (ex.CancellationToken.IsCancellationRequested)
+            {
+                Debug.WriteLine($"NetworkClient: POST {relativeUrl} was cancelled.");
+                throw;
+            }
+            catch (TaskCanceledException ex)
+            {
+                Debug.WriteLine($"NetworkClient: POST {relativeUrl} timed out.");
+                throw;
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"NetworkClient: An unexpected error occurred during POST {relativeUrl}: {ex.Message}");
+                throw;
+            }
+        }
+
+        public async Task<bool> PutJsonAsync<T>(string relativeUrl, T payload)
+        {
+            try
+            {
+                var jsonContent = System.Text.Json.JsonSerializer.Serialize(payload);
+                var content = new StringContent(jsonContent, Encoding.UTF8, "application/json");
+                HttpResponseMessage response = await _httpClient.PutAsync(relativeUrl, content);
+                response.EnsureSuccessStatusCode();
+                return true;
+            }
+            catch (HttpRequestException ex)
+            {
+                Debug.WriteLine($"NetworkClient: HTTP request failed for PUT {relativeUrl}: {ex.Message}");
+                throw;
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"NetworkClient: An unexpected error occurred during PUT {relativeUrl}: {ex.Message}");
+                throw;
+            }
+        }
+
+        public async Task<bool> DeleteAsync(string relativeUrl)
+        {
+            try
+            {
+                HttpResponseMessage response = await _httpClient.DeleteAsync(relativeUrl);
+                response.EnsureSuccessStatusCode();
+                return true;
+            }
+            catch (HttpRequestException ex)
+            {
+                Debug.WriteLine($"NetworkClient: HTTP request failed for DELETE {relativeUrl}: {ex.Message}");
+                throw;
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"NetworkClient: An unexpected error occurred during DELETE {relativeUrl}: {ex.Message}");
+                throw;
+            }
+        }
+
+        public void SetTimeout(TimeSpan newTimeout)
+        {
+            if (newTimeout <= TimeSpan.Zero)
+            {
+                throw new ArgumentOutOfRangeException(nameof(newTimeout), "Timeout must be positive.");
+            }
+            _timeout = newTimeout;
+            _httpClient.Timeout = newTimeout;
+        }
+
+        public void AddDefaultRequestHeader(string name, string value)
+        {
+            _httpClient.DefaultRequestHeaders.Add(name, value);
+        }
+
+        public void ClearDefaultRequestHeaders()
+        {
+            _httpClient.DefaultRequestHeaders.Clear();
+        }
+    }
+
+    public class UISettingsProvider
+    {
+        private ConfigurationManager _configManager;
+        private string _settingsPrefix;
+
+        public UISettingsProvider(ConfigurationManager configManager, string settingsPrefix = "UI.")
+        {
+            _configManager = configManager ?? throw new ArgumentNullException(nameof(configManager));
+            _settingsPrefix = settingsPrefix;
+        }
+
+        public string GetThemeName(string defaultTheme = "Light")
+        {
+            return _configManager.GetSetting($"{_settingsPrefix}Theme", defaultTheme);
+        }
+
+        public void SetThemeName(string themeName)
+        {
+            _configManager.SetSetting($"{_settingsPrefix}Theme", themeName);
+        }
+
+        public int GetFontSize(int defaultSize = 12)
+        {
+            return _configManager.GetSetting($"{_settingsPrefix}FontSize", defaultSize);
+        }
+
+        public void SetFontSize(int fontSize)
+        {
+            if (fontSize < 8 || fontSize > 36)
+            {
+                throw new ArgumentOutOfRangeException(nameof(fontSize), "Font size must be between 8 and 36.");
+            }
+            _configManager.SetSetting($"{_settingsPrefix}FontSize", fontSize.ToString());
+        }
+
+        public bool IsDarkModeEnabled(bool defaultValue = false)
+        {
+            return _configManager.GetSetting($"{_settingsPrefix}DarkMode", defaultValue);
+        }
+
+        public void SetDarkModeEnabled(bool enabled)
+        {
+            _configManager.SetSetting($"{_settingsPrefix}DarkMode", enabled.ToString());
+        }
+
+        public string GetLanguage(string defaultLang = "en-US")
+        {
+            return _configManager.GetSetting($"{_settingsPrefix}Language", defaultLang);
+        }
+
+        public void SetLanguage(string languageCode)
+        {
+            _configManager.SetSetting($"{_settingsPrefix}Language", languageCode);
+        }
+
+        public double GetWindowWidth(double defaultWidth = 800.0)
+        {
+            return _configManager.GetSetting($"{_settingsPrefix}WindowWidth", defaultWidth);
+        }
+
+        public void SetWindowWidth(double width)
+        {
+            if (width < 300)
+            {
+                throw new ArgumentOutOfRangeException(nameof(width), "Window width cannot be less than 300.");
+            }
+            _configManager.SetSetting($"{_settingsPrefix}WindowWidth", width.ToString(CultureInfo.InvariantCulture));
+        }
+
+        public double GetWindowHeight(double defaultHeight = 600.0)
+        {
+            return _configManager.GetSetting($"{_settingsPrefix}WindowHeight", defaultHeight);
+        }
+
+        public void SetWindowHeight(double height)
+        {
+            if (height < 200)
+            {
+                throw new ArgumentOutOfRangeException(nameof(height), "Window height cannot be less than 200.");
+            }
+            _configManager.SetSetting($"{_settingsPrefix}WindowHeight", height.ToString(CultureInfo.InvariantCulture));
+        }
+
+        public string GetLastAccessedPath(string defaultPath = "")
+        {
+            return _configManager.GetSetting($"{_settingsPrefix}LastAccessedPath", defaultPath);
+        }
+
+        public void SetLastAccessedPath(string path)
+        {
+            _configManager.SetSetting($"{_settingsPrefix}LastAccessedPath", path);
+        }
+
+        public bool GetBoolSetting(string key, bool defaultValue)
+        {
+            return _configManager.GetSetting($"{_settingsPrefix}{key}", defaultValue);
+        }
+
+        public void SetBoolSetting(string key, bool value)
+        {
+            _configManager.SetSetting($"{_settingsPrefix}{key}", value.ToString());
+        }
+    }
+
+    public class EventPublisher
+    {
+        private ConcurrentDictionary<string, List<Delegate>> _subscribers;
+        private ConcurrentQueue<Tuple<string, object>> _eventQueue;
+        private CancellationTokenSource _cancellationTokenSource;
+        private Task _dispatchTask;
+
+        public EventPublisher()
+        {
+            _subscribers = new ConcurrentDictionary<string, List<Delegate>>();
+            _eventQueue = new ConcurrentQueue<Tuple<string, object>>();
+        }
+
+        public void Subscribe<TEvent>(Action<TEvent> handler)
+        {
+            string eventType = typeof(TEvent).FullName;
+            _subscribers.AddOrUpdate(eventType,
+                                     new List<Delegate> { handler },
+                                     (key, existingList) => { existingList.Add(handler); return existingList; });
+        }
+
+        public void Unsubscribe<TEvent>(Action<TEvent> handler)
+        {
+            string eventType = typeof(TEvent).FullName;
+            if (_subscribers.TryGetValue(eventType, out List<Delegate> handlers))
+            {
+                handlers.Remove(handler);
+            }
+        }
+
+        public void Publish<TEvent>(TEvent eventArgs)
+        {
+            _eventQueue.Enqueue(Tuple.Create(typeof(TEvent).FullName, (object)eventArgs));
+            EnsureDispatchTaskIsRunning();
+        }
+
+        private void EnsureDispatchTaskIsRunning()
+        {
+            if (_dispatchTask == null || _dispatchTask.IsCompleted || _dispatchTask.IsFaulted)
+            {
+                _cancellationTokenSource = new CancellationTokenSource();
+                _dispatchTask = Task.Run(() => DispatchEventsAsync(_cancellationTokenSource.Token));
+            }
+        }
+
+        private async Task DispatchEventsAsync(CancellationToken cancellationToken)
+        {
+            while (!cancellationToken.IsCancellationRequested || !_eventQueue.IsEmpty)
+            {
+                if (_eventQueue.TryDequeue(out var eventTuple))
+                {
+                    string eventType = eventTuple.Item1;
+                    object eventArgs = eventTuple.Item2;
+
+                    if (_subscribers.TryGetValue(eventType, out List<Delegate> handlers))
+                    {
+                        foreach (var handler in handlers.ToList())
+                        {
+                            try
+                            {
+                                handler.DynamicInvoke(eventArgs);
+                            }
+                            catch (Exception ex)
+                            {
+                                Debug.WriteLine($"Error dispatching event {eventType}: {ex.Message}");
+                            }
+                        }
+                    }
+                }
+                else
+                {
+                    await Task.Delay(50, cancellationToken);
+                }
+            }
+        }
+
+        public void StopDispatching()
+        {
+            if (_cancellationTokenSource != null)
+            {
+                _cancellationTokenSource.Cancel();
+            }
+            _dispatchTask?.Wait();
+        }
+
+        public int GetPendingEventCount()
+        {
+            return _eventQueue.Count;
+        }
+
+        public void ClearSubscriptions()
+        {
+            _subscribers.Clear();
+        }
+
+        public bool HasSubscribers<TEvent>()
+        {
+            string eventType = typeof(TEvent).FullName;
+            return _subscribers.ContainsKey(eventType) && _subscribers[eventType].Any();
+        }
+    }
+
+    public class BackgroundTaskScheduler
+    {
+        private ConcurrentDictionary<Guid, Task> _runningTasks;
+        private ConcurrentDictionary<Guid, CancellationTokenSource> _cancellationSources;
+
+        public BackgroundTaskScheduler()
+        {
+            _runningTasks = new ConcurrentDictionary<Guid, Task>();
+            _cancellationSources = new ConcurrentDictionary<Guid, CancellationTokenSource>();
+        }
+
+        public Guid ScheduleTask(Func<CancellationToken, Task> taskFunction, string taskName = "Unnamed Task")
+        {
+            var cts = new CancellationTokenSource();
+            Guid taskId = Guid.NewGuid();
+
+            _cancellationSources[taskId] = cts;
+
+            Task task = Task.Run(async () =>
+            {
+                try
+                {
+                    Debug.WriteLine($"BackgroundTaskScheduler: Task '{taskName}' ({taskId}) started.");
+                    await taskFunction(cts.Token);
+                    Debug.WriteLine($"BackgroundTaskScheduler: Task '{taskName}' ({taskId}) completed.");
+                }
+                catch (OperationCanceledException)
+                {
+                    Debug.WriteLine($"BackgroundTaskScheduler: Task '{taskName}' ({taskId}) cancelled.");
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine($"BackgroundTaskScheduler: Task '{taskName}' ({taskId}) failed with error: {ex.Message}");
+                }
+                finally
+                {
+                    _runningTasks.TryRemove(taskId, out _);
+                    _cancellationSources.TryRemove(taskId, out _);
+                }
+            }, cts.Token);
+
+            _runningTasks[taskId] = task;
+            return taskId;
+        }
+
+        public bool CancelTask(Guid taskId)
+        {
+            if (_cancellationSources.TryGetValue(taskId, out CancellationTokenSource cts))
+            {
+                cts.Cancel();
+                return true;
+            }
+            return false;
+        }
+
+        public Task GetTask(Guid taskId)
+        {
+            _runningTasks.TryGetValue(taskId, out Task task);
+            return task;
+        }
+
+        public IEnumerable<Guid> GetRunningTaskIds()
+        {
+            return _runningTasks.Keys.ToList();
+        }
+
+        public int GetActiveTaskCount()
+        {
+            return _runningTasks.Count;
+        }
+
+        public async Task WaitForTaskCompletion(Guid taskId)
+        {
+            if (_runningTasks.TryGetValue(taskId, out Task task))
+            {
+                await task;
+            }
+        }
+
+        public async Task StopAllTasks()
+        {
+            foreach (var kvp in _cancellationSources)
+            {
+                kvp.Value.Cancel();
+            }
+            await Task.WhenAll(_runningTasks.Values.ToArray());
+            _runningTasks.Clear();
+            _cancellationSources.Clear();
+        }
+
+        public Guid ScheduleRecurringTask(Func<CancellationToken, Task> taskFunction, TimeSpan interval, string taskName = "Recurring Task")
+        {
+            return ScheduleTask(async (token) =>
+            {
+                while (!token.IsCancellationRequested)
+                {
+                    try
+                    {
+                        await taskFunction(token);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        throw;
+                    }
+                    catch (Exception ex)
+                    {
+                        Debug.WriteLine($"BackgroundTaskScheduler: Recurring task '{taskName}' encountered error: {ex.Message}");
+                    }
+                    await Task.Delay(interval, token);
+                }
+            }, taskName);
+        }
+    }
+
+    public class LocalizationService
+    {
+        private Dictionary<string, Dictionary<string, string>> _languagePacks;
+        private string _currentLanguageCode;
+        private const string DefaultLanguage = "en-US";
+
+        public LocalizationService()
+        {
+            _languagePacks = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
+            _currentLanguageCode = DefaultLanguage;
+            LoadDefaultLanguagePack();
+        }
+
+        private void LoadDefaultLanguagePack()
+        {
+            var enUs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                { "AppName", "Desktop Application" },
+                { "WelcomeMessage", "Welcome to the application!" },
+                { "FileMenu", "File" },
+                { "EditMenu", "Edit" },
+                { "ViewMenu", "View" },
+                { "SaveButton", "Save" },
+                { "CancelButton", "Cancel" },
+                { "SettingsTitle", "Settings" },
+                { "LanguageSetting", "Language" },
+                { "AboutText", "This is a sample desktop application." },
+                { "StatusReady", "Ready" },
+                { "ErrorGeneric", "An unexpected error occurred." }
+            };
+            _languagePacks[DefaultLanguage] = enUs;
+
+            var esEs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                { "AppName", "Aplicación de Escritorio" },
+                { "WelcomeMessage", "¡Bienvenido a la aplicación!" },
+                { "FileMenu", "Archivo" },
+                { "EditMenu", "Editar" },
+                { "ViewMenu", "Ver" },
+                { "SaveButton", "Guardar" },
+                { "CancelButton", "Cancelar" },
+                { "SettingsTitle", "Configuración" },
+                { "LanguageSetting", "Idioma" },
+                { "AboutText", "Esta es una aplicación de escritorio de ejemplo." },
+                { "StatusReady", "Listo" },
+                { "ErrorGeneric", "Ocurrió un error inesperado." }
+            };
+            _languagePacks["es-ES"] = esEs;
+        }
+
+        public string GetLocalizedString(string key)
+        {
+            if (_languagePacks.TryGetValue(_currentLanguageCode, out Dictionary<string, string> currentPack))
+            {
+                if (currentPack.TryGetValue(key, out string localizedString))
+                {
+                    return localizedString;
+                }
+            }
+            if (_languagePacks.TryGetValue(DefaultLanguage, out Dictionary<string, string> defaultPack) &&
+                defaultPack.TryGetValue(key, out string defaultLocalizedString))
+            {
+                return defaultLocalizedString;
+            }
+            return key;
+        }
+
+        public string GetLocalizedString(string key, params object[] args)
+        {
+            string baseString = GetLocalizedString(key);
+            if (args != null && args.Length > 0)
+            {
+                try
+                {
+                    return string.Format(CultureInfo.CurrentCulture, baseString, args);
+                }
+                catch (FormatException)
+                {
+                    Debug.WriteLine($"LocalizationService: Format mismatch for key '{key}'. Returning unformatted string.");
+                    return baseString;
+                }
+            }
+            return baseString;
+        }
+
+        public void SetCurrentLanguage(string languageCode)
+        {
+            if (_languagePacks.ContainsKey(languageCode))
+            {
+                _currentLanguageCode = languageCode;
+                CultureInfo.CurrentCulture = new CultureInfo(languageCode);
+                CultureInfo.CurrentUICulture = new CultureInfo(languageCode);
+                Debug.WriteLine($"LocalizationService: Language set to {languageCode}");
+            }
+            else
+            {
+                Debug.WriteLine($"LocalizationService: Language pack for {languageCode} not found. Sticking with {_currentLanguageCode}.");
+            }
+        }
+
+        public string GetCurrentLanguageCode()
+        {
+            return _currentLanguageCode;
+        }
+
+        public IEnumerable<string> GetAvailableLanguageCodes()
+        {
+            return _languagePacks.Keys.ToList();
+        }
+
+        public void AddLanguagePack(string languageCode, Dictionary<string, string> pack)
+        {
+            if (string.IsNullOrWhiteSpace(languageCode) || pack == null)
+            {
+                throw new ArgumentException("Language code and pack cannot be null or empty.");
+            }
+            _languagePacks[languageCode] = new Dictionary<string, string>(pack, StringComparer.OrdinalIgnoreCase);
+        }
+
+        public void RemoveLanguagePack(string languageCode)
+        {
+            if (string.Equals(languageCode, DefaultLanguage, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException("Cannot remove the default language pack.");
+            }
+            if (string.Equals(languageCode, _currentLanguageCode, StringComparison.OrdinalIgnoreCase))
+            {
+                SetCurrentLanguage(DefaultLanguage);
+            }
+            _languagePacks.Remove(languageCode);
+        }
+    }
+
+    public class PluginLoader
+    {
+        private string _pluginDirectory;
+        private List<Assembly> _loadedAssemblies;
+        private List<IPlugin> _activePlugins;
+
+        public interface IPlugin
+        {
+            string Name { get; }
+            string Version { get; }
+            void Initialize(ConfigurationManager config);
+            void Shutdown();
+        }
+
+        public PluginLoader(string pluginDirectory = "Plugins")
+        {
+            _pluginDirectory = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, pluginDirectory);
+            _loadedAssemblies = new List<Assembly>();
+            _activePlugins = new List<IPlugin>();
+            EnsurePluginDirectoryExists();
+        }
+
+        private void EnsurePluginDirectoryExists()
+        {
+            if (!Directory.Exists(_pluginDirectory))
+            {
+                Directory.CreateDirectory(_pluginDirectory);
+            }
+        }
+
+        public void LoadPlugins(ConfigurationManager config)
+        {
+            Debug.WriteLine($"PluginLoader: Loading plugins from {_pluginDirectory}");
+            foreach (var pluginFile in Directory.EnumerateFiles(_pluginDirectory, "*.dll"))
+            {
+                try
+                {
+                    Assembly assembly = Assembly.LoadFrom(pluginFile);
+                    _loadedAssemblies.Add(assembly);
+                    DiscoverAndActivatePlugins(assembly, config);
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine($"PluginLoader: Failed to load assembly {pluginFile}: {ex.Message}");
+                }
+            }
+        }
+
+        private void DiscoverAndActivatePlugins(Assembly assembly, ConfigurationManager config)
+        {
+            foreach (Type type in assembly.GetTypes())
+            {
+                if (typeof(IPlugin).IsAssignableFrom(type) && !type.IsInterface && !type.IsAbstract)
+                {
+                    try
+                    {
+                        IPlugin plugin = (IPlugin)Activator.CreateInstance(type);
+                        plugin.Initialize(config);
+                        _activePlugins.Add(plugin);
+                        Debug.WriteLine($"PluginLoader: Activated plugin '{plugin.Name}' (Version: {plugin.Version}) from {assembly.FullName}");
+                    }
+                    catch (Exception ex)
+                    {
+                        Debug.WriteLine($"PluginLoader: Failed to activate plugin of type {type.FullName} in {assembly.FullName}: {ex.Message}");
+                    }
+                }
+            }
+        }
+
+        public IEnumerable<IPlugin> GetActivePlugins()
+        {
+            return _activePlugins.AsReadOnly();
+        }
+
+        public void ShutdownPlugins()
+        {
+            Debug.WriteLine("PluginLoader: Shutting down all active plugins.");
+            foreach (var plugin in _activePlugins)
+            {
+                try
+                {
+                    plugin.Shutdown();
+                    Debug.WriteLine($"PluginLoader: Plugin '{plugin.Name}' shut down.");
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine($"PluginLoader: Error during shutdown of plugin '{plugin.Name}': {ex.Message}");
+                }
+            }
+            _activePlugins.Clear();
+            _loadedAssemblies.Clear();
+        }
+
+        public T GetPlugin<T>() where T : class, IPlugin
+        {
+            return _activePlugins.OfType<T>().FirstOrDefault();
+        }
+
+        public IEnumerable<T> GetPlugins<T>() where T : class, IPlugin
+        {
+            return _activePlugins.OfType<T>();
+        }
+
+        public void SetPluginDirectory(string newDirectory)
+        {
+            if (string.IsNullOrWhiteSpace(newDirectory))
+            {
+                throw new ArgumentNullException(nameof(newDirectory));
+            }
+            _pluginDirectory = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, newDirectory);
+            EnsurePluginDirectoryExists();
+        }
+    }
+
+    public class DiagnosticLogger
+    {
+        public enum LogLevel
+        {
+            Debug,
+            Information,
+            Warning,
+            Error,
+            Critical
+        }
+
+        private string _logFilePath;
+        private LogLevel _minLogLevel;
+        private long _maxLogFileSizeKb;
+        private readonly object _lock = new object();
+
+        public DiagnosticLogger(string logFileName = "app.log", LogLevel minLevel = LogLevel.Information, long maxFileSizeKb = 10240)
+        {
+            _logFilePath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, logFileName);
+            _minLogLevel = minLevel;
+            _maxLogFileSizeKb = maxFileSizeKb;
+            EnsureLogDirectoryExists();
+        }
+
+        private void EnsureLogDirectoryExists()
+        {
+            var logDirectory = Path.GetDirectoryName(_logFilePath);
+            if (!string.IsNullOrEmpty(logDirectory) && !Directory.Exists(logDirectory))
+            {
+                Directory.CreateDirectory(logDirectory);
+            }
+        }
+
+        public void Log(LogLevel level, string message, Exception exception = null)
+        {
+            if (level < _minLogLevel)
+            {
+                return;
+            }
+
+            string logEntry = FormatLogEntry(level, message, exception);
+
+            lock (_lock)
+            {
+                try
+                {
+                    CheckAndRotateLogFile();
+                    File.AppendAllText(_logFilePath, logEntry + Environment.NewLine);
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine($"Failed to write to log file: {ex.Message}");
+                    Debug.WriteLine(logEntry);
+                }
+            }
+        }
+
+        public void Debug(string message) => Log(LogLevel.Debug, message);
+        public void Info(string message) => Log(LogLevel.Information, message);
+        public void Warn(string message) => Log(LogLevel.Warning, message);
+        public void Error(string message, Exception ex = null) => Log(LogLevel.Error, message, ex);
+        public void Critical(string message, Exception ex = null) => Log(LogLevel.Critical, message, ex);
+
+        private string FormatLogEntry(LogLevel level, string message, Exception exception)
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.AppendFormat(CultureInfo.InvariantCulture, "{0:yyyy-MM-dd HH:mm:ss.fff} [{1,-8}] [{2,-10}] ",
+                DateTime.Now,
+                Environment.CurrentManagedThreadId,
+                level.ToString().ToUpperInvariant());
+
+            sb.Append(message);
+
+            if (exception != null)
+            {
+                sb.AppendLine();
+                sb.AppendLine($"Exception Type: {exception.GetType().FullName}");
+                sb.AppendLine($"Exception Message: {exception.Message}");
+                sb.AppendLine($"Stack Trace: {exception.StackTrace}");
+                if (exception.InnerException != null)
+                {
+                    sb.AppendLine($"Inner Exception: {exception.InnerException.Message}");
+                }
+            }
+            return sb.ToString();
+        }
+
+        private void CheckAndRotateLogFile()
+        {
+            FileInfo logFile = new FileInfo(_logFilePath);
+            if (logFile.Exists && logFile.Length > _maxLogFileSizeKb * 1024)
+            {
+                string archivePath = Path.Combine(Path.GetDirectoryName(_logFilePath),
+                                                  $"{Path.GetFileNameWithoutExtension(_logFilePath)}_{DateTime.Now:yyyyMMdd_HHmmss}{Path.GetExtension(_logFilePath)}");
+                try
+                {
+                    File.Move(_logFilePath, archivePath);
+                    Debug.WriteLine($"Log file rotated to {archivePath}");
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine($"Error rotating log file: {ex.Message}");
+                }
+            }
+        }
+
+        public void SetMinLogLevel(LogLevel level)
+        {
+            _minLogLevel = level;
+        }
+
+        public LogLevel GetMinLogLevel()
+        {
+            return _minLogLevel;
+        }
+
+        public void SetMaxLogFileSizeKb(long sizeKb)
+        {
+            if (sizeKb <= 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(sizeKb), "Max log file size must be positive.");
+            }
+            _maxLogFileSizeKb = sizeKb;
+        }
+    }
+
+    public class ReportingEngine
+    {
+        public enum ReportFormat
+        {
+            Text,
+            Csv,
+            Json
+        }
+
+        public class ReportData
+        {
+            public string ReportName { get; set; }
+            public DateTime GenerationDate { get; set; }
+            public List<Dictionary<string, string>> Rows { get; set; }
+            public Dictionary<string, string> Summary { get; set; }
+
+            public ReportData(string name)
+            {
+                ReportName = name;
+                GenerationDate = DateTime.Now;
+                Rows = new List<Dictionary<string, string>>();
+                Summary = new Dictionary<string, string>();
+            }
+
+            public void AddRow(Dictionary<string, string> row)
+            {
+                if (row != null)
+                {
+                    Rows.Add(row);
+                }
+            }
+
+            public void AddSummaryItem(string key, string value)
+            {
+                if (!string.IsNullOrWhiteSpace(key))
+                {
+                    Summary[key] = value;
+                }
+            }
+        }
+
+        private DiagnosticLogger _logger;
+
+        public ReportingEngine(DiagnosticLogger logger)
+        {
+            _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        }
+
+        public async Task<string> GenerateReportAsync(ReportData data, ReportFormat format)
+        {
+            if (data == null)
+            {
+                throw new ArgumentNullException(nameof(data));
+            }
+
+            _logger.Info($"Generating report '{data.ReportName}' in {format} format.");
+
+            string reportContent;
+            switch (format)
+            {
+                case ReportFormat.Text:
+                    reportContent = await Task.Run(() => GenerateTextReport(data));
+                    break;
+                case ReportFormat.Csv:
+                    reportContent = await Task.Run(() => GenerateCsvReport(data));
+                    break;
+                case ReportFormat.Json:
+                    reportContent = await Task.Run(() => System.Text.Json.JsonSerializer.Serialize(data, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+                    break;
+                default:
+                    _logger.Error($"Unsupported report format: {format}");
+                    throw new ArgumentOutOfRangeException(nameof(format), "Unsupported report format.");
+            }
+            _logger.Info($"Report '{data.ReportName}' generated successfully.");
+            return reportContent;
+        }
+
+        private string GenerateTextReport(ReportData data)
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine($"Report Name: {data.ReportName}");
+            sb.AppendLine($"Generation Date: {data.GenerationDate}");
+            sb.AppendLine();
+            sb.AppendLine("Summary:");
+            foreach (var item in data.Summary)
+            {
+                sb.AppendLine($"- {item.Key}: {item.Value}");
+            }
+            sb.AppendLine();
+            sb.AppendLine("Data Rows:");
+            if (data.Rows.Any())
+            {
+                var headers = data.Rows.SelectMany(r => r.Keys).Distinct().ToList();
+                sb.AppendLine(string.Join("\t", headers));
+                foreach (var row in data.Rows)
+                {
+                    var values = headers.Select(h => row.TryGetValue(h, out string val) ? val : "").ToList();
+                    sb.AppendLine(string.Join("\t", values));
+                }
+            }
+            else
+            {
+                sb.AppendLine("No data available.");
+            }
+            return sb.ToString();
+        }
+
+        private string GenerateCsvReport(ReportData data)
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine($"# Report Name: {EscapeCsvField(data.ReportName)}");
+            sb.AppendLine($"# Generation Date: {data.GenerationDate.ToString(CultureInfo.InvariantCulture)}");
+            foreach (var item in data.Summary)
+            {
+                sb.AppendLine($"# Summary - {EscapeCsvField(item.Key)}: {EscapeCsvField(item.Value)}");
+            }
+            sb.AppendLine();
+
+            if (data.Rows.Any())
+            {
+                var headers = data.Rows.SelectMany(r => r.Keys).Distinct().ToList();
+                sb.AppendLine(string.Join(",", headers.Select(EscapeCsvField)));
+
+                foreach (var row in data.Rows)
+                {
+                    var values = headers.Select(h => EscapeCsvField(row.TryGetValue(h, out string val) ? val : "")).ToList();
+                    sb.AppendLine(string.Join(",", values));
+                }
+            }
+            return sb.ToString();
+        }
+
+        private string EscapeCsvField(string field)
+        {
+            if (string.IsNullOrEmpty(field))
+            {
+                return "";
+            }
+            if (field.Contains(",") || field.Contains("\"") || field.Contains("\n") || field.Contains("\r"))
+            {
+                return $"\"{field.Replace("\"", "\"\"")}\"";
+            }
+            return field;
+        }
+
+        public async Task<bool> ExportReportToFileAsync(ReportData data, ReportFormat format, string filePath)
+        {
+            try
+            {
+                string content = await GenerateReportAsync(data, format);
+                await File.WriteAllTextAsync(filePath, content);
+                _logger.Info($"Report '{data.ReportName}' exported to {filePath}");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                _logger.Error($"Failed to export report '{data.ReportName}' to file: {ex.Message}", ex);
+                return false;
+            }
+        }
+
+        public ReportData CreateEmptyReport(string name)
+        {
+            return new ReportData(name);
+        }
+
+        public ReportData CreateSimpleDataReport(string name, IEnumerable<IEnumerable<string>> rawData, IEnumerable<string> headers = null)
+        {
+            var report = new ReportData(name);
+            var dataList = rawData.ToList();
+
+            if (dataList.Any())
+            {
+                List<string> effectiveHeaders = headers?.ToList();
+                if (effectiveHeaders == null || !effectiveHeaders.Any())
+                {
+                    if (dataList.Count > 1)
+                    {
+                        effectiveHeaders = dataList.First().ToList();
+                        dataList.RemoveAt(0);
+                    }
+                    else
+                    {
+                        effectiveHeaders = Enumerable.Range(0, dataList.First().Count()).Select(i => $"Column{i + 1}").ToList();
+                    }
+                }
+
+                foreach (var rowValues in dataList)
+                {
+                    var rowDict = new Dictionary<string, string>();
+                    var valuesArray = rowValues.ToArray();
+                    for (int i = 0; i < effectiveHeaders.Count; i++)
+                    {
+                        if (i < valuesArray.Length)
+                        {
+                            rowDict[effectiveHeaders[i]] = valuesArray[i];
+                        }
+                        else
+                        {
+                            rowDict[effectiveHeaders[i]] = string.Empty;
+                        }
+                    }
+                    report.AddRow(rowDict);
+                }
+            }
+            return report;
+        }
+    }
+
+    public class AnalyticsProcessor
+    {
+        private DiagnosticLogger _logger;
+        private List<MetricEntry> _metricsBuffer;
+        private object _bufferLock = new object();
+        private TimeSpan _aggregationInterval;
+        private Task _aggregationTask;
+        private CancellationTokenSource _cancellationTokenSource;
+
+        public class MetricEntry
+        {
+            public string MetricName { get; set; }
+            public double Value { get; set; }
+            public DateTime Timestamp { get; set; }
+            public Dictionary<string, string> Dimensions { get; set; }
+
+            public MetricEntry(string name, double value, Dictionary<string, string> dimensions = null)
+            {
+                MetricName = name;
+                Value = value;
+                Timestamp = DateTime.UtcNow;
+                Dimensions = dimensions ?? new Dictionary<string, string>();
+            }
+        }
+
+        public AnalyticsProcessor(DiagnosticLogger logger)
+        {
+            _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+            _metricsBuffer = new List<MetricEntry>();
+            _aggregationInterval = TimeSpan.FromMinutes(5);
+        }
+
+        public void StartAggregation()
+        {
+            if (_aggregationTask != null && !_aggregationTask.IsCompleted)
+            {
+                _logger.Warn("AnalyticsProcessor: Aggregation task already running.");
+                return;
+            }
+            _cancellationTokenSource = new CancellationTokenSource();
+            _aggregationTask = Task.Run(() => AggregateMetricsLoop(_cancellationTokenSource.Token));
+            _logger.Info("AnalyticsProcessor: Aggregation started.");
+        }
+
+        public void StopAggregation()
+        {
+            if (_cancellationTokenSource != null)
+            {
+                _cancellationTokenSource.Cancel();
+            }
+            _aggregationTask?.Wait();
+            _logger.Info("AnalyticsProcessor: Aggregation stopped.");
+            ProcessBufferedMetrics();
+        }
+
+        private async Task AggregateMetricsLoop(CancellationToken cancellationToken)
+        {
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                await Task.Delay(_aggregationInterval, cancellationToken);
+                if (!cancellationToken.IsCancellationRequested)
+                {
+                    ProcessBufferedMetrics();
+                }
+            }
+        }
+
+        private void ProcessBufferedMetrics()
+        {
+            List<MetricEntry> metricsToProcess = new List<MetricEntry>();
+            lock (_bufferLock)
+            {
+                if (_metricsBuffer.Any())
+                {
+                    metricsToProcess.AddRange(_metricsBuffer);
+                    _metricsBuffer.Clear();
+                }
+            }
+
+            if (metricsToProcess.Any())
+            {
+                _logger.Info($"AnalyticsProcessor: Processing {metricsToProcess.Count} metrics.");
+                var aggregatedData = AggregateSimple(metricsToProcess);
+                IngestAggregatedData(aggregatedData);
+            }
+        }
+
+        private Dictionary<string, double> AggregateSimple(List<MetricEntry> metrics)
+        {
+            var result = new Dictionary<string, double>();
+            foreach (var metric in metrics)
+            {
+                string key = metric.MetricName;
+                foreach (var dim in metric.Dimensions.OrderBy(d => d.Key))
+                {
+                    key += $":{dim.Key}={dim.Value}";
+                }
+                result[key] = result.TryGetValue(key, out double currentVal) ? currentVal + metric.Value : metric.Value;
+            }
+            return result;
+        }
+
+        private void IngestAggregatedData(Dictionary<string, double> aggregatedData)
+        {
+            _logger.Debug($"AnalyticsProcessor: Ingesting {aggregatedData.Count} aggregated data points.");
+            foreach (var entry in aggregatedData)
+            {
+                _logger.Debug($"Analytics Metric: {entry.Key} = {entry.Value}");
+            }
+        }
+
+        public void TrackMetric(string name, double value, Dictionary<string, string> dimensions = null)
+        {
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                throw new ArgumentNullException(nameof(name));
+            }
+            lock (_bufferLock)
+            {
+                _metricsBuffer.Add(new MetricEntry(name, value, dimensions));
+            }
+            _logger.Debug($"AnalyticsProcessor: Tracked metric '{name}' with value {value}");
+        }
+
+        public void SetAggregationInterval(TimeSpan interval)
+        {
+            if (interval <= TimeSpan.Zero)
+            {
+                throw new ArgumentOutOfRangeException(nameof(interval), "Aggregation interval must be positive.");
+            }
+            _aggregationInterval = interval;
+            if (_aggregationTask != null && !_aggregationTask.IsCompleted)
+            {
+                StopAggregation();
+                StartAggregation();
+            }
+        }
+
+        public int GetBufferedMetricCount()
+        {
+            lock (_bufferLock)
+            {
+                return _metricsBuffer.Count;
+            }
+        }
+
+        public void ClearBufferedMetrics()
+        {
+            lock (_bufferLock)
+            {
+                _metricsBuffer.Clear();
+            }
+        }
+    }
+
+    public class WorkflowCoordinator
+    {
+        private DiagnosticLogger _logger;
+        private Dictionary<string, WorkflowState> _activeWorkflows;
+        private Queue<WorkflowAction> _actionQueue;
+        private Task _processingTask;
+        private CancellationTokenSource _cancellationTokenSource;
+        private object _queueLock = new object();
+
+        public enum WorkflowStatus
+        {
+            Pending,
+            Running,
+            Completed,
+            Failed,
+            Cancelled
+        }
+
+        public class WorkflowState
+        {
+            public Guid Id { get; }
+            public string Name { get; }
+            public WorkflowStatus Status { get; set; }
+            public DateTime StartTime { get; }
+            public DateTime? EndTime { get; set; }
+            public string CurrentStep { get; set; }
+            public Dictionary<string, string> Context { get; }
+
+            public WorkflowState(string name, Dictionary<string, string> initialContext = null)
+            {
+                Id = Guid.NewGuid();
+                Name = name;
+                Status = WorkflowStatus.Pending;
+                StartTime = DateTime.UtcNow;
+                Context = initialContext ?? new Dictionary<string, string>();
+                CurrentStep = "Initialization";
+            }
+        }
+
+        public class WorkflowAction
+        {
+            public Guid WorkflowId { get; }
+            public string ActionName { get; }
+            public Dictionary<string, string> Parameters { get; }
+
+            public WorkflowAction(Guid workflowId, string actionName, Dictionary<string, string> parameters = null)
+            {
+                WorkflowId = workflowId;
+                ActionName = actionName;
+                Parameters = parameters ?? new Dictionary<string, string>();
+            }
+        }
+
+        public WorkflowCoordinator(DiagnosticLogger logger)
+        {
+            _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+            _activeWorkflows = new Dictionary<string, WorkflowState>();
+            _actionQueue = new Queue<WorkflowAction>();
+        }
+
+        public void StartCoordinator()
+        {
+            if (_processingTask != null && !_processingTask.IsCompleted)
+            {
+                _logger.Warn("WorkflowCoordinator: Processing task already running.");
+                return;
+            }
+            _cancellationTokenSource = new CancellationTokenSource();
+            _processingTask = Task.Run(() => ProcessActionsAsync(_cancellationTokenSource.Token));
+            _logger.Info("WorkflowCoordinator: Started processing actions.");
+        }
+
+        public void StopCoordinator()
+        {
+            if (_cancellationTokenSource != null)
+            {
+                _cancellationTokenSource.Cancel();
+            }
+            _processingTask?.Wait();
+            _logger.Info("WorkflowCoordinator: Stopped processing actions.");
+        }
+
+        private async Task ProcessActionsAsync(CancellationToken cancellationToken)
+        {
+            while (!cancellationToken.IsCancellationRequested || _actionQueue.Any())
+            {
+                WorkflowAction action = null;
+                lock (_queueLock)
+                {
+                    if (_actionQueue.Any())
+                    {
+                        action = _actionQueue.Dequeue();
+                    }
+                }
+
+                if (action != null)
+                {
+                    await ExecuteAction(action);
+                }
+                else
+                {
+                    await Task.Delay(100, cancellationToken);
+                }
+            }
+        }
+
+        private async Task ExecuteAction(WorkflowAction action)
+        {
+            if (!_activeWorkflows.TryGetValue(action.WorkflowId.ToString(), out WorkflowState workflow))
+            {
+                _logger.Error($"WorkflowCoordinator: Action '{action.ActionName}' for unknown workflow ID {action.WorkflowId}");
+                return;
+            }
+
+            try
+            {
+                workflow.Status = WorkflowStatus.Running;
+                workflow.CurrentStep = action.ActionName;
+                _logger.Info($"WorkflowCoordinator: Executing action '{action.ActionName}' for workflow '{workflow.Name}' ({workflow.Id}).");
+
+                switch (action.ActionName)
+                {
+                    case "StartVerification":
+                        await Task.Delay(500);
+                        workflow.Context["VerificationStatus"] = "Passed";
+                        EnqueueAction(new WorkflowAction(workflow.Id, "GenerateReport"));
+                        break;
+                    case "GenerateReport":
+                        await Task.Delay(1000);
+                        workflow.Context["ReportPath"] = $"/reports/{workflow.Id}.pdf";
+                        EnqueueAction(new WorkflowAction(workflow.Id, "NotifyCompletion"));
+                        break;
+                    case "NotifyCompletion":
+                        await Task.Delay(200);
+                        _logger.Info($"Workflow '{workflow.Name}' completed. Report at {workflow.Context.GetValueOrDefault("ReportPath")}");
+                        workflow.Status = WorkflowStatus.Completed;
+                        workflow.EndTime = DateTime.UtcNow;
+                        break;
+                    case "CancelWorkflow":
+                        workflow.Status = WorkflowStatus.Cancelled;
+                        workflow.EndTime = DateTime.UtcNow;
+                        _logger.Warn($"Workflow '{workflow.Name}' ({workflow.Id}) cancelled.");
+                        break;
+                    default:
+                        _logger.Warn($"WorkflowCoordinator: Unknown action '{action.ActionName}' for workflow '{workflow.Name}'.");
+                        workflow.Status = WorkflowStatus.Failed;
+                        workflow.EndTime = DateTime.UtcNow;
+                        workflow.Context["LastError"] = $"Unknown action: {action.ActionName}";
+                        break;
+                }
+            }
+            catch (Exception ex)
+            {
+                workflow.Status = WorkflowStatus.Failed;
+                workflow.EndTime = DateTime.UtcNow;
+                workflow.Context["LastError"] = ex.Message;
+                _logger.Error($"WorkflowCoordinator: Action '{action.ActionName}' failed for workflow '{workflow.Name}' ({workflow.Id}): {ex.Message}", ex);
+            }
+        }
+
+        public Guid StartWorkflow(string name, Dictionary<string, string> initialContext = null)
+        {
+            var workflow = new WorkflowState(name, initialContext);
+            _activeWorkflows[workflow.Id.ToString()] = workflow;
+            EnqueueAction(new WorkflowAction(workflow.Id, "StartVerification"));
+            _logger.Info($"Workflow '{name}' ({workflow.Id}) started.");
+            return workflow.Id;
+        }
+
+        public void EnqueueAction(WorkflowAction action)
+        {
+            lock (_queueLock)
+            {
+                _actionQueue.Enqueue(action);
+            }
+        }
+
+        public WorkflowState GetWorkflowState(Guid workflowId)
+        {
+            _activeWorkflows.TryGetValue(workflowId.ToString(), out WorkflowState state);
+            return state;
+        }
+
+        public bool CancelWorkflow(Guid workflowId)
+        {
+            if (_activeWorkflows.TryGetValue(workflowId.ToString(), out WorkflowState workflow) &&
+                (workflow.Status == WorkflowStatus.Pending || workflow.Status == WorkflowStatus.Running))
+            {
+                EnqueueAction(new WorkflowAction(workflowId, "CancelWorkflow"));
+                _logger.Info($"Requesting cancellation for workflow '{workflow.Name}' ({workflow.Id}).");
+                return true;
+            }
+            return false;
+        }
+
+        public IEnumerable<WorkflowState> GetActiveWorkflows()
+        {
+            return _activeWorkflows.Values.Where(w => w.Status == WorkflowStatus.Pending || w.Status == WorkflowStatus.Running).ToList();
+        }
+
+        public void CleanUpCompletedWorkflows()
+        {
+            var completedIds = _activeWorkflows.Where(kvp => kvp.Value.Status == WorkflowStatus.Completed ||
+                                                              kvp.Value.Status == WorkflowStatus.Failed ||
+                                                              kvp.Value.Status == WorkflowStatus.Cancelled)
+                                                 .Select(kvp => kvp.Key).ToList();
+            foreach (var id in completedIds)
+            {
+                _activeWorkflows.Remove(id);
+            }
+            _logger.Info($"Cleaned up {completedIds.Count} completed workflows.");
+        }
+    }
+
+    public class AssetManager
+    {
+        private ConcurrentDictionary<string, AssetInfo> _assetRegistry;
+        private string _assetBasePath;
+        private DiagnosticLogger _logger;
+
+        public class AssetInfo
+        {
+            public string Id { get; set; }
+            public string Name { get; set; }
+            public string MimeType { get; set; }
+            public long SizeBytes { get; set; }
+            public string Checksum { get; set; }
+            public DateTime LastModified { get; set; }
+            public string RelativePath { get; set; }
+
+            public AssetInfo(string id, string name, string mimeType, long sizeBytes, string checksum, DateTime lastModified, string relativePath)
+            {
+                Id = id;
+                Name = name;
+                MimeType = mimeType;
+                SizeBytes = sizeBytes;
+                Checksum = checksum;
+                LastModified = lastModified;
+                RelativePath = relativePath;
+            }
+        }
+
+        public AssetManager(DiagnosticLogger logger, string assetBasePath = "Assets")
+        {
+            _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+            _assetRegistry = new ConcurrentDictionary<string, AssetInfo>();
+            _assetBasePath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, assetBasePath);
+            EnsureAssetPathExists();
+        }
+
+        private void EnsureAssetPathExists()
+        {
+            if (!Directory.Exists(_assetBasePath))
+            {
+                try
+                {
+                    Directory.CreateDirectory(_assetBasePath);
+                    _logger.Info($"AssetManager: Created asset base path: {_assetBasePath}");
+                }
+                catch (Exception ex)
+                {
+                    _logger.Error($"AssetManager: Failed to create asset base path: {_assetBasePath}. Error: {ex.Message}", ex);
+                    throw;
+                }
+            }
+        }
+
+        public async Task<AssetInfo> RegisterAssetAsync(string relativePath, string customId = null)
+        {
+            if (string.IsNullOrWhiteSpace(relativePath))
+            {
+                throw new ArgumentNullException(nameof(relativePath));
+            }
+
+            string fullPath = Path.Combine(_assetBasePath, relativePath);
+            if (!File.Exists(fullPath))
+            {
+                _logger.Warn($"AssetManager: Attempted to register non-existent file: {fullPath}");
+                return null;
+            }
+
+            try
+            {
+                FileInfo fileInfo = new FileInfo(fullPath);
+                string assetId = customId ?? Guid.NewGuid().ToString();
+                string checksum = await ComputeFileChecksumAsync(fullPath);
+                string mimeType = MimeMapping.MimeUtility.GetMimeMapping(fileInfo.Name);
+
+                AssetInfo asset = new AssetInfo(assetId, fileInfo.Name, mimeType, fileInfo.Length, checksum, fileInfo.LastWriteTimeUtc, relativePath);
+                _assetRegistry.AddOrUpdate(assetId, asset, (key, existingVal) => asset);
+                _logger.Info($"AssetManager: Registered asset '{asset.Name}' with ID '{asset.Id}'.");
+                return asset;
+            }
+            catch (Exception ex)
+            {
+                _logger.Error($"AssetManager: Failed to register asset from {fullPath}: {ex.Message}", ex);
+                throw;
+            }
+        }
+
+        public async Task<string> ComputeFileChecksumAsync(string filePath)
+        {
+            using (var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read))
+            {
+                using (var sha256 = SHA256.Create())
+                {
+                    byte[] hash = await sha256.ComputeHashAsync(stream);
+                    return BitConverter.ToString(hash).Replace("-", "").ToLowerInvariant();
+                }
+            }
+        }
+
+        public AssetInfo GetAssetInfo(string assetId)
+        {
+            _assetRegistry.TryGetValue(assetId, out AssetInfo asset);
+            return asset;
+        }
+
+        public async Task<byte[]> GetAssetContentAsync(string assetId)
+        {
+            AssetInfo asset = GetAssetInfo(assetId);
+            if (asset == null)
+            {
+                _logger.Warn($"AssetManager: Asset with ID '{assetId}' not found.");
+                return null;
+            }
+            string fullPath = Path.Combine(_assetBasePath, asset.RelativePath);
+            if (!File.Exists(fullPath))
+            {
+                _logger.Error($"AssetManager: File for asset ID '{assetId}' not found at expected path: {fullPath}.");
+                _assetRegistry.TryRemove(assetId, out _);
+                return null;
+            }
+            try
+            {
+                return await File.ReadAllBytesAsync(fullPath);
+            }
+            catch (Exception ex)
+            {
+                _logger.Error($"AssetManager: Failed to read content for asset '{assetId}': {ex.Message}", ex);
+                throw;
+            }
+        }
+
+        public bool UnregisterAsset(string assetId)
+        {
+            if (_assetRegistry.TryRemove(assetId, out AssetInfo asset))
+            {
+                _logger.Info($"AssetManager: Unregistered asset '{asset.Name}' (ID: {asset.Id}).");
+                return true;
+            }
+            _logger.Warn($"AssetManager: Attempted to unregister non-existent asset ID: {assetId}");
+            return false;
+        }
+
+        public IEnumerable<AssetInfo> GetAllAssets()
+        {
+            return _assetRegistry.Values.ToList();
+        }
+
+        public int GetAssetCount()
+        {
+            return _assetRegistry.Count;
+        }
+
+        public void SetAssetBasePath(string newPath)
+        {
+            if (string.IsNullOrWhiteSpace(newPath))
+            {
+                throw new ArgumentNullException(nameof(newPath));
+            }
+            _assetBasePath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, newPath);
+            EnsureAssetPathExists();
+            _logger.Info($"AssetManager: Asset base path updated to: {_assetBasePath}");
+        }
+    }
+
+    internal static class MimeMapping
+    {
+        internal static class MimeUtility
+        {
+            private static readonly Dictionary<string, string> _mimeTypes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                { ".txt", "text/plain" }, { ".html", "text/html" }, { ".htm", "text/html" }, { ".css", "text/css" },
+                { ".js", "application/javascript" }, { ".json", "application/json" }, { ".xml", "application/xml" },
+                { ".pdf", "application/pdf" }, { ".zip", "application/zip" }, { ".jpg", "image/jpeg" },
+                { ".jpeg", "image/jpeg" }, { ".png", "image/png" }, { ".gif", "image/gif" }, { ".bmp", "image/bmp" },
+                { ".tiff", "image/tiff" }, { ".ico", "image/vnd.microsoft.icon" }, { ".svg", "image/svg+xml" },
+                { ".mp3", "audio/mpeg" }, { ".wav", "audio/wav" }, { ".mp4", "video/mp4" },
+                { ".mov", "video/quicktime" }, { ".avi", "video/x-msvideo" }, { ".doc", "application/msword" },
+                { ".docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document" },
+                { ".xls", "application/vnd.ms-excel" }, { ".xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" },
+                { ".ppt", "application/vnd.ms-powerpoint" }, { ".pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation" },
+                { ".exe", "application/x-msdownload" }, { ".dll", "application/x-msdownload" },
+                { ".bin", "application/octet-stream" }, { ".dat", "application/octet-stream" },
+                { ".csv", "text/csv" }, { ".log", "text/plain" }
+            };
+
+            public static string GetMimeMapping(string fileName)
+            {
+                string extension = Path.GetExtension(fileName);
+                if (string.IsNullOrWhiteSpace(extension))
+                {
+                    return "application/octet-stream";
+                }
+                if (_mimeTypes.TryGetValue(extension, out string mimeType))
+                {
+                    return mimeType;
+                }
+                return "application/octet-stream";
+            }
+        }
+    }
+
+    public class LicensingService
+    {
+        private string _licenseKey;
+        private DateTime? _expiryDate;
+        private bool _isLicensed;
+        private string _licenseHolder;
+        private DiagnosticLogger _logger;
+
+        public LicensingService(DiagnosticLogger logger)
+        {
+            _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+            _isLicensed = false;
+            _licenseKey = string.Empty;
+            _licenseHolder = "Unlicensed User";
+            _expiryDate = null;
+            LoadLicenseState();
+        }
+
+        private void LoadLicenseState()
+        {
+            try
+            {
+                string storedKey = "LIC-XYZ-123-ABC";
+                string storedHolder = "Example Corp.";
+                DateTime storedExpiry = DateTime.UtcNow.AddYears(1);
+
+                if (!string.IsNullOrWhiteSpace(storedKey))
+                {
+                    ValidateLicenseKey(storedKey, storedHolder, storedExpiry);
+                }
+                _logger.Info("LicensingService: License state loaded.");
+            }
+            catch (Exception ex)
+            {
+                _logger.Error($"LicensingService: Failed to load license state: {ex.Message}", ex);
+                _isLicensed = false;
+            }
+        }
+
+        public bool ActivateLicense(string newLicenseKey, string holderName, DateTime? expiry = null)
+        {
+            if (string.IsNullOrWhiteSpace(newLicenseKey) || string.IsNullOrWhiteSpace(holderName))
+            {
+                _logger.Warn("LicensingService: Attempted to activate license with empty key or holder name.");
+                return false;
+            }
+
+            bool isValid = newLicenseKey.StartsWith("LIC-") && newLicenseKey.Length > 10;
+            if (isValid)
+            {
+                _logger.Info($"LicensingService: License key '{newLicenseKey}' for '{holderName}' appears valid (simulated).");
+                ValidateLicenseKey(newLicenseKey, holderName, expiry ?? DateTime.UtcNow.AddYears(1));
+                return true;
+            }
+            _logger.Warn($"LicensingService: License key '{newLicenseKey}' for '{holderName}' is invalid (simulated).");
+            return false;
+        }
+
+        private void ValidateLicenseKey(string key, string holder, DateTime expiryDate)
+        {
+            _licenseKey = key;
+            _licenseHolder = holder;
+            _expiryDate = expiryDate;
+            _isLicensed = IsLicenseValidInternal();
+        }
+
+        public bool IsLicensed()
+        {
+            if (!_isLicensed)
+            {
+                _isLicensed = IsLicenseValidInternal();
+            }
+            return _isLicensed;
+        }
+
+        private bool IsLicenseValidInternal()
+        {
+            if (string.IsNullOrWhiteSpace(_licenseKey))
+            {
+                return false;
+            }
+
+            if (_expiryDate.HasValue && DateTime.UtcNow > _expiryDate.Value)
+            {
+                _logger.Warn("LicensingService: License has expired.");
+                return false;
+            }
+            return true;
+        }
+
+        public DateTime? GetLicenseExpiryDate()
+        {
+            return _expiryDate;
+        }
+
+        public string GetLicenseHolder()
+        {
+            return _licenseHolder;
+        }
+
+        public string GetLicenseKey()
+        {
+            return _licenseKey;
+        }
+
+        public void DeactivateLicense()
+        {
+            _licenseKey = string.Empty;
+            _licenseHolder = "Unlicensed User";
+            _expiryDate = null;
+            _isLicensed = false;
+            _logger.Info("LicensingService: License deactivated.");
+        }
+
+        public TimeSpan? GetTimeUntilExpiry()
+        {
+            if (_isLicensed && _expiryDate.HasValue)
+            {
+                return _expiryDate.Value - DateTime.UtcNow;
+            }
+            return null;
+        }
+    }
+
+    public class UpdateService
+    {
+        private string _updateFeedUrl;
+        private Version _currentAppVersion;
+        private DiagnosticLogger _logger;
+        private TimeSpan _checkInterval;
+        private Task _updateCheckTask;
+        private CancellationTokenSource _cancellationTokenSource;
+
+        public class UpdateInfo
+        {
+            public Version NewVersion { get; set; }
+            public string ReleaseNotes { get; set; }
+            public string DownloadUrl { get; set; }
+            public bool IsMandatory { get; set; }
+        }
+
+        public UpdateService(DiagnosticLogger logger, string updateFeedUrl = "https://updates.example.com/feed.json")
+        {
+            _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+            _updateFeedUrl = updateFeedUrl;
+            _currentAppVersion = Assembly.GetEntryAssembly()?.GetName().Version ?? new Version(1, 0, 0, 0);
+            _checkInterval = TimeSpan.FromHours(24);
+            _logger.Info($"UpdateService initialized. Current version: {_currentAppVersion}");
+        }
+
+        public void StartAutoCheck()
+        {
+            if (_updateCheckTask != null && !_updateCheckTask.IsCompleted)
+            {
+                _logger.Warn("UpdateService: Auto-check task already running.");
+                return;
+            }
+            _cancellationTokenSource = new CancellationTokenSource();
+            _updateCheckTask = Task.Run(() => AutoCheckLoop(_cancellationTokenSource.Token));
+            _logger.Info("UpdateService: Started automatic update checks.");
+        }
+
+        public void StopAutoCheck()
+        {
+            if (_cancellationTokenSource != null)
+            {
+                _cancellationTokenSource.Cancel();
+            }
+            _updateCheckTask?.Wait();
+            _logger.Info("UpdateService: Stopped automatic update checks.");
+        }
+
+        private async Task AutoCheckLoop(CancellationToken cancellationToken)
+        {
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                await Task.Delay(_checkInterval, cancellationToken);
+                if (!cancellationToken.IsCancellationRequested)
+                {
+                    await CheckForUpdatesAsync();
+                }
+            }
+        }
+
+        public async Task<UpdateInfo> CheckForUpdatesAsync()
+        {
+            _logger.Info($"UpdateService: Checking for updates from {_updateFeedUrl}...");
+            try
+            {
+                var simulatedFeed = new List<UpdateInfo>
+                {
+                    new UpdateInfo { NewVersion = new Version(1,0,0,0), ReleaseNotes = "Initial Release", DownloadUrl = "", IsMandatory = false },
+                    new UpdateInfo { NewVersion = new Version(1,0,1,0), ReleaseNotes = "Bug fixes and performance improvements.", DownloadUrl = "https://updates.example.com/app-1.0.1.exe", IsMandatory = false },
+                    new UpdateInfo { NewVersion = new Version(1,1,0,0), ReleaseNotes = "New features and critical security update.", DownloadUrl = "https://updates.example.com/app-1.1.0.exe", IsMandatory = true },
+                    new UpdateInfo { NewVersion = new Version(2,0,0,0), ReleaseNotes = "Major overhaul and new UI.", DownloadUrl = "https://updates.example.com/app-2.0.0.exe", IsMandatory = false }
+                };
+
+                UpdateInfo latestUpdate = simulatedFeed
+                                            .Where(u => u.NewVersion > _currentAppVersion)
+                                            .OrderByDescending(u => u.NewVersion)
+                                            .FirstOrDefault();
+
+                if (latestUpdate != null)
+                {
+                    _logger.Info($"UpdateService: New update found! Version {latestUpdate.NewVersion}. Mandatory: {latestUpdate.IsMandatory}");
+                    return latestUpdate;
+                }
+                _logger.Info("UpdateService: No new updates available.");
+                return null;
+            }
+            catch (Exception ex)
+            {
+                _logger.Error($"UpdateService: Failed to check for updates: {ex.Message}", ex);
+                return null;
+            }
+        }
+
+        public async Task<bool> DownloadUpdateAsync(UpdateInfo update, string downloadPath)
+        {
+            if (update == null || string.IsNullOrWhiteSpace(update.DownloadUrl))
+            {
+                _logger.Warn("UpdateService: Attempted to download null or invalid update info.");
+                return false;
+            }
+            _logger.Info($"UpdateService: Downloading update for version {update.NewVersion} from {update.DownloadUrl} to {downloadPath}");
+            try
+            {
+                await Task.Delay(3000);
+                File.WriteAllText(downloadPath, $"Simulated update package for version {update.NewVersion}");
+                _logger.Info($"UpdateService: Downloaded update for version {update.NewVersion} successfully.");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                _logger.Error($"UpdateService: Failed to download update for version {update.NewVersion}: {ex.Message}", ex);
+                return false;
+            }
+        }
+
+        public bool ApplyUpdate(string installerPath)
+        {
+            if (string.IsNullOrWhiteSpace(installerPath) || !File.Exists(installerPath))
+            {
+                _logger.Error($"UpdateService: Invalid installer path provided: {installerPath}");
+                return false;
+            }
+            _logger.Info($"UpdateService: Attempting to apply update using installer: {installerPath}");
+            try
+            {
+                Process.Start(new ProcessStartInfo(installerPath) { UseShellExecute = true });
+                _logger.Info("UpdateService: Installer launched successfully. Application might restart.");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                _logger.Error($"UpdateService: Failed to launch installer {installerPath}: {ex.Message}", ex);
+                return false;
+            }
+        }
+
+        public void SetUpdateFeedUrl(string url)
+        {
+            if (string.IsNullOrWhiteSpace(url))
+            {
+                throw new ArgumentNullException(nameof(url));
+            }
+            _updateFeedUrl = url;
+        }
+
+        public void SetCheckInterval(TimeSpan interval)
+        {
+            if (interval <= TimeSpan.Zero)
+            {
+                throw new Argument
