@@ -3,8 +3,8 @@
 @tailwind utilities;
 
 :root {
-  --color-primary: #0047AB; /* Cobalt Blue */
-  --color-primary-rgb: 0, 71, 171;
+  --color-primary: #4f46e5; /* Indigo 600 */
+  --color-primary-rgb: 79, 70, 229;
   --color-background: #F5F7FA; /* Light silver-blue */
   --color-surface: #FFFFFF;
   --color-text-primary: #111827; /* Gray 900 */
@@ -39,22 +39,6 @@ html.dark body {
 #root {
   position: relative;
   z-index: 1;
-}
-
-#root::before {
-  content: 'CitiBank demo business inc';
-  position: fixed;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%) rotate(-30deg);
-  font-family: theme('fontFamily.serif');
-  font-size: clamp(2rem, 8vw, 6rem); /* Responsive font size */
-  font-weight: bold;
-  color: theme('colors.gold');
-  opacity: 0.08;
-  pointer-events: none;
-  z-index: -1;
-  white-space: nowrap;
 }
 
 h1, h2, h3, h4, h5, h6 {
