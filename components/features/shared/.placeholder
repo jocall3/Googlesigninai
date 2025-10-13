@@ -1,0 +1,3102 @@
+import { BehaviorSubject, Observable, Subject } from 'rxjs';
+import { distinctUntilChanged, map, scan, tap } from 'rxjs/operators';
+
+export enum ResourceStatus {
+  Idle = 'IDLE',
+  Loading = 'LOADING',
+  Success = 'SUCCESS',
+  Error = 'ERROR',
+}
+
+export enum LogLevel {
+  Debug = 0,
+  Info = 1,
+  Warn = 2,
+  Error = 3,
+  Critical = 4,
+}
+
+export enum UserRole {
+  Guest = 'GUEST',
+  Viewer = 'VIEWER',
+  Editor = 'EDITOR',
+  Admin = 'ADMIN',
+  SuperAdmin = 'SUPER_ADMIN',
+}
+
+export enum FeatureFlagKey {
+  NewDashboard = 'NEW_DASHBOARD',
+  AdvancedSearch = 'ADVANCED_SEARCH',
+  ExperimentalFeatureA = 'EXPERIMENTAL_FEATURE_A',
+  ThemeSwitch = 'THEE_SWITCH',
+  DataExport = 'DATA_EXPORT',
+}
+
+export enum SortDirection {
+  Ascending = 'ASC',
+  Descending = 'DESC',
+}
+
+export interface UserProfile {
+  id: string;
+  firstName: string;
+  lastName: string;
+  email: string;
+  roles: UserRole[];
+  isActive: boolean;
+  lastLogin: Date;
+  metadata?: Record<string, any>;
+}
+
+export interface ProductItem {
+  id: string;
+  name: string;
+  description: string;
+  price: number;
+  currency: string;
+  sku: string;
+  category: string;
+  tags: string[];
+  stockQuantity: number;
+  imageUrl?: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface OrderDetail {
+  orderId: string;
+  productId: string;
+  quantity: number;
+  unitPrice: number;
+  totalPrice: number;
+  status: 'PENDING' | 'SHIPPED' | 'DELIVERED' | 'CANCELLED';
+  shipDate?: Date;
+}
+
+export interface AppConfig {
+  apiUrl: string;
+  version: string;
+  environment: 'development' | 'production' | 'staging';
+  featureFlags: Record<FeatureFlagKey, boolean>;
+  pageSize: number;
+  timeoutMs: number;
+}
+
+export interface PaginatedResult<T> {
+  items: T[];
+  totalCount: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  hasNextPage: boolean;
+  hasPreviousPage: boolean;
+}
+
+export interface ServiceOperationResult<T> {
+  success: boolean;
+  data?: T;
+  error?: string;
+  errorCode?: number;
+}
+
+export interface CacheEntry<T> {
+  value: T;
+  timestamp: number;
+  ttl: number;
+}
+
+export interface MetricData {
+  name: string;
+  value: number;
+  timestamp: number;
+  tags?: Record<string, string>;
+}
+
+export interface FilterCriteria {
+  field: string;
+  operator: 'eq' | 'ne' | 'gt' | 'lt' | 'gte' | 'lte' | 'contains' | 'startsWith' | 'endsWith' | 'in';
+  value: any;
+}
+
+export interface SortingCriteria {
+  field: string;
+  direction: SortDirection;
+}
+
+let currentAppConfig: AppConfig = {
+  apiUrl: 'https://api.example.com',
+  version: '1.0.0',
+  environment: 'development',
+  featureFlags: {
+    [FeatureFlagKey.NewDashboard]: false,
+    [FeatureFlagKey.AdvancedSearch]: true,
+    [FeatureFlagKey.ExperimentalFeatureA]: false,
+    [FeatureFlagKey.ThemeSwitch]: true,
+    [FeatureFlagKey.DataExport]: false,
+  },
+  pageSize: 20,
+  timeoutMs: 5000,
+};
+
+export function setAppConfig(config: Partial<AppConfig>): void {
+  currentAppConfig = { ...currentAppConfig, ...config, featureFlags: { ...currentAppConfig.featureFlags, ...config.featureFlags } };
+}
+
+export function getAppConfig(): Readonly<AppConfig> {
+  return Object.freeze({ ...currentAppConfig });
+}
+
+export function isFeatureEnabled(flag: FeatureFlagKey): boolean {
+  return currentAppConfig.featureFlags[flag] || false;
+}
+
+export function isString(value: any): value is string {
+  return typeof value === 'string';
+}
+
+export function isNumber(value: any): value is number {
+  return typeof value === 'number' && !isNaN(value);
+}
+
+export function isBoolean(value: any): value is boolean {
+  return typeof value === 'boolean';
+}
+
+export function isObject(value: any): value is Record<string, any> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+export function isArray<T>(value: any): value is T[] {
+  return Array.isArray(value);
+}
+
+export function isDate(value: any): value is Date {
+  return value instanceof Date && !isNaN(value.getTime());
+}
+
+export function isNonEmptyString(value: any): value is string {
+  return isString(value) && value.trim().length > 0;
+}
+
+export function isPositiveNumber(value: any): value is number {
+  return isNumber(value) && value > 0;
+}
+
+export function isNonNegativeNumber(value: any): value is number {
+  return isNumber(value) && value >= 0;
+}
+
+export function isValidEmail(email: string): boolean {
+  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  return emailRegex.test(email);
+}
+
+export function isValidUUID(uuid: string): boolean {
+  const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  return uuidRegex.test(uuid);
+}
+
+export function isUrl(url: string): boolean {
+  try {
+    new URL(url);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+export function validateUserProfile(profile: UserProfile): boolean {
+  if (!isValidUUID(profile.id)) return false;
+  if (!isNonEmptyString(profile.firstName)) return false;
+  if (!isNonEmptyString(profile.lastName)) return false;
+  if (!isValidEmail(profile.email)) return false;
+  if (!isArray(profile.roles) || profile.roles.length === 0) return false;
+  if (!isBoolean(profile.isActive)) return false;
+  if (!isDate(profile.lastLogin)) return false;
+  return true;
+}
+
+export function capitalizeFirstLetter(text: string): string {
+  if (!isNonEmptyString(text)) return '';
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+export function toTitleCase(text: string): string {
+  if (!isNonEmptyString(text)) return '';
+  return text.toLowerCase().split(' ').map(word => capitalizeFirstLetter(word)).join(' ');
+}
+
+export function truncateString(text: string, maxLength: number, suffix: string = '...'): string {
+  if (!isString(text)) return '';
+  if (text.length <= maxLength) return text;
+  return text.slice(0, maxLength - suffix.length) + suffix;
+}
+
+export function slugify(text: string): string {
+  if (!isNonEmptyString(text)) return '';
+  return text
+    .toString()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim()
+    .replace(/\s+/g, '-')
+    .replace(/[^\w-]+/g, '')
+    .replace(/--+/g, '-');
+}
+
+export function camelCaseToKebabCase(text: string): string {
+  if (!isNonEmptyString(text)) return '';
+  return text.replace(/([a-z0-9]|(?=[A-Z]))([A-Z])/g, '$1-$2').toLowerCase();
+}
+
+export function kebabCaseToCamelCase(text: string): string {
+  if (!isNonEmptyString(text)) return '';
+  return text.replace(/-(\w)/g, (_, c) => c.toUpperCase());
+}
+
+export function snakeCaseToCamelCase(text: string): string {
+  if (!isNonEmptyString(text)) return '';
+  return text.replace(/_(\w)/g, (_, c) => c.toUpperCase());
+}
+
+export function camelCaseToSnakeCase(text: string): string {
+  if (!isNonEmptyString(text)) return '';
+  return text.replace(/[A-Z]/g, letter => `_${letter.toLowerCase()}`);
+}
+
+export function normalizeWhitespace(text: string): string {
+  if (!isString(text)) return '';
+  return text.replace(/\s+/g, ' ').trim();
+}
+
+export function isPalindrome(text: string): boolean {
+  if (!isNonEmptyString(text)) return false;
+  const cleaned = text.toLowerCase().replace(/[^a-z0-9]/g, '');
+  return cleaned === cleaned.split('').reverse().join('');
+}
+
+export function countOccurrences(text: string, sub: string): number {
+  if (!isString(text) || !isString(sub) || sub.length === 0) return 0;
+  let count = 0;
+  let lastIndex = text.indexOf(sub);
+  while (lastIndex !== -1) {
+    count++;
+    lastIndex = text.indexOf(sub, lastIndex + sub.length);
+  }
+  return count;
+}
+
+export function replaceAllOccurrences(text: string, search: string, replacement: string): string {
+  if (!isString(text) || !isString(search) || search.length === 0) return text;
+  return text.split(search).join(replacement);
+}
+
+export function formatCurrency(amount: number, currency: string = 'USD', locale: string = 'en-US'): string {
+  if (!isNumber(amount)) return '';
+  return new Intl.NumberFormat(locale, { style: 'currency', currency }).format(amount);
+}
+
+export function roundToDecimalPlace(value: number, decimalPlaces: number): number {
+  if (!isNumber(value) || !isNumber(decimalPlaces) || decimalPlaces < 0) return value;
+  const factor = Math.pow(10, decimalPlaces);
+  return Math.round(value * factor) / factor;
+}
+
+export function clamp(value: number, min: number, max: number): number {
+  if (!isNumber(value) || !isNumber(min) || !isNumber(max)) return value;
+  return Math.max(min, Math.min(value, max));
+}
+
+export function lerp(a: number, b: number, t: number): number {
+  if (!isNumber(a) || !isNumber(b) || !isNumber(t)) return 0;
+  return a + (b - a) * t;
+}
+
+export function generateRandomNumber(min: number, max: number): number {
+  if (!isNumber(min) || !isNumber(max) || min > max) return 0;
+  return Math.random() * (max - min) + min;
+}
+
+export function generateRandomInteger(min: number, max: number): number {
+  if (!isNumber(min) || !isNumber(max) || min > max) return 0;
+  min = Math.ceil(min);
+  max = Math.floor(max);
+  return Math.floor(Math.random() * (max - min + 1)) + min;
+}
+
+export function percentageOf(value: number, total: number): number {
+  if (!isNumber(value) || !isNumber(total) || total === 0) return 0;
+  return (value / total) * 100;
+}
+
+export function isEven(num: number): boolean {
+  return isNumber(num) && num % 2 === 0;
+}
+
+export function isOdd(num: number): boolean {
+  return isNumber(num) && num % 2 !== 0;
+}
+
+export function formatDate(date: Date | string, options?: Intl.DateTimeFormatOptions, locale: string = 'en-US'): string {
+  let d: Date;
+  if (isString(date)) {
+    d = new Date(date);
+  } else if (isDate(date)) {
+    d = date;
+  } else {
+    return '';
+  }
+  if (isNaN(d.getTime())) return '';
+  const defaultOptions: Intl.DateTimeFormatOptions = { year: 'numeric', month: 'short', day: 'numeric' };
+  return new Intl.DateTimeFormat(locale, options || defaultOptions).format(d);
+}
+
+export function formatDateTime(date: Date | string, options?: Intl.DateTimeFormatOptions, locale: string = 'en-US'): string {
+  const defaultOptions: Intl.DateTimeFormatOptions = { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' };
+  return formatDate(date, options || defaultOptions, locale);
+}
+
+export function getDaysBetweenDates(date1: Date, date2: Date): number {
+  if (!isDate(date1) || !isDate(date2)) return 0;
+  const diffTime = Math.abs(date2.getTime() - date1.getTime());
+  return Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+}
+
+export function addDays(date: Date, days: number): Date {
+  if (!isDate(date) || !isNumber(days)) return date;
+  const newDate = new Date(date);
+  newDate.setDate(newDate.getDate() + days);
+  return newDate;
+}
+
+export function addMonths(date: Date, months: number): Date {
+  if (!isDate(date) || !isNumber(months)) return date;
+  const newDate = new Date(date);
+  newDate.setMonth(newDate.getMonth() + months);
+  return newDate;
+}
+
+export function addYears(date: Date, years: number): Date {
+  if (!isDate(date) || !isNumber(years)) return date;
+  const newDate = new Date(date);
+  newDate.setFullYear(newDate.getFullYear() + years);
+  return newDate;
+}
+
+export function isSameDay(date1: Date, date2: Date): boolean {
+  if (!isDate(date1) || !isDate(date2)) return false;
+  return (
+    date1.getFullYear() === date2.getFullYear() &&
+    date1.getMonth() === date2.getMonth() &&
+    date1.getDate() === date2.getDate()
+  );
+}
+
+export function isPastDate(date: Date): boolean {
+  if (!isDate(date)) return false;
+  return date.getTime() < new Date().getTime();
+}
+
+export function isFutureDate(date: Date): boolean {
+  if (!isDate(date)) return false;
+  return date.getTime() > new Date().getTime();
+}
+
+export function uniqueArray<T>(array: T[], key?: keyof T): T[] {
+  if (!isArray(array)) return [];
+  if (key) {
+    const seen = new Set();
+    return array.filter(item => {
+      const k = item[key];
+      if (seen.has(k)) {
+        return false;
+      }
+      seen.add(k);
+      return true;
+    });
+  }
+  return Array.from(new Set(array));
+}
+
+export function shuffleArray<T>(array: T[]): T[] {
+  if (!isArray(array)) return [];
+  const newArray = [...array];
+  for (let i = newArray.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [newArray[i], newArray[j]] = [newArray[j], newArray[i]];
+  }
+  return newArray;
+}
+
+export function chunkArray<T>(array: T[], size: number): T[][] {
+  if (!isArray(array) || !isPositiveNumber(size)) return [];
+  const result: T[][] = [];
+  for (let i = 0; i < array.length; i += size) {
+    result.push(array.slice(i, i + size));
+  }
+  return result;
+}
+
+export function removeItemAtIndex<T>(array: T[], index: number): T[] {
+  if (!isArray(array) || !isNonNegativeNumber(index) || index >= array.length) return [...array];
+  return [...array.slice(0, index), ...array.slice(index + 1)];
+}
+
+export function removeItemById<T extends { id: string }>(array: T[], idToRemove: string): T[] {
+  if (!isArray(array) || !isNonEmptyString(idToRemove)) return [...array];
+  return array.filter(item => item.id !== idToRemove);
+}
+
+export function updateItemInArrayById<T extends { id: string }>(array: T[], idToUpdate: string, updates: Partial<T>): T[] {
+  if (!isArray(array) || !isNonEmptyString(idToUpdate)) return [...array];
+  return array.map(item => (item.id === idToUpdate ? { ...item, ...updates } : item));
+}
+
+export function findItemById<T extends { id: string }>(array: T[], idToFind: string): T | undefined {
+  if (!isArray(array) || !isNonEmptyString(idToFind)) return undefined;
+  return array.find(item => item.id === idToFind);
+}
+
+export function paginateArray<T>(array: T[], page: number, pageSize: number): PaginatedResult<T> {
+  if (!isArray(array) || !isPositiveNumber(page) || !isPositiveNumber(pageSize)) {
+    return {
+      items: [],
+      totalCount: 0,
+      page: 1,
+      pageSize: pageSize > 0 ? pageSize : getAppConfig().pageSize,
+      totalPages: 0,
+      hasNextPage: false,
+      hasPreviousPage: false,
+    };
+  }
+
+  const totalCount = array.length;
+  const totalPages = Math.ceil(totalCount / pageSize);
+  const currentPage = Math.max(1, Math.min(page, totalPages > 0 ? totalPages : 1));
+  const startIndex = (currentPage - 1) * pageSize;
+  const endIndex = Math.min(startIndex + pageSize, totalCount);
+
+  const items = array.slice(startIndex, endIndex);
+
+  return {
+    items,
+    totalCount,
+    page: currentPage,
+    pageSize,
+    totalPages,
+    hasNextPage: currentPage < totalPages,
+    hasPreviousPage: currentPage > 1,
+  };
+}
+
+export function sortByProperty<T>(array: T[], property: keyof T, direction: SortDirection = SortDirection.Ascending): T[] {
+  if (!isArray(array) || array.length === 0) return [];
+  const sorted = [...array].sort((a, b) => {
+    const valA = a[property];
+    const valB = b[property];
+
+    if (valA === valB) return 0;
+    if (valA === undefined || valA === null) return direction === SortDirection.Ascending ? 1 : -1;
+    if (valB === undefined || valB === null) return direction === SortDirection.Ascending ? -1 : 1;
+
+    if (isString(valA) && isString(valB)) {
+      return direction === SortDirection.Ascending ? valA.localeCompare(valB) : valB.localeCompare(valA);
+    }
+    if (isNumber(valA) && isNumber(valB)) {
+      return direction === SortDirection.Ascending ? valA - valB : valB - valA;
+    }
+    if (isDate(valA) && isDate(valB)) {
+      return direction === SortDirection.Ascending ? valA.getTime() - valB.getTime() : valB.getTime() - valA.getTime();
+    }
+    return 0;
+  });
+  return sorted;
+}
+
+export function filterArray<T>(array: T[], criteria: FilterCriteria[]): T[] {
+  if (!isArray(array) || criteria.length === 0) return [...array];
+  return array.filter(item => {
+    return criteria.every(criterion => {
+      const itemValue = item[criterion.field as keyof T];
+      const operator = criterion.operator;
+      const value = criterion.value;
+
+      switch (operator) {
+        case 'eq': return itemValue === value;
+        case 'ne': return itemValue !== value;
+        case 'gt': return isNumber(itemValue) && isNumber(value) && itemValue > value;
+        case 'lt': return isNumber(itemValue) && isNumber(value) && itemValue < value;
+        case 'gte': return isNumber(itemValue) && isNumber(value) && itemValue >= value;
+        case 'lte': return isNumber(itemValue) && isNumber(value) && itemValue <= value;
+        case 'contains': return isString(itemValue) && isString(value) && itemValue.includes(value);
+        case 'startsWith': return isString(itemValue) && isString(value) && itemValue.startsWith(value);
+        case 'endsWith': return isString(itemValue) && isString(value) && itemValue.endsWith(value);
+        case 'in': return isArray(value) && value.includes(itemValue);
+        default: return true;
+      }
+    });
+  });
+}
+
+export function deepClone<T>(obj: T): T {
+  if (obj === null || typeof obj !== 'object') {
+    return obj;
+  }
+  if (obj instanceof Date) {
+    return new Date(obj.getTime()) as T;
+  }
+  if (Array.isArray(obj)) {
+    return (obj as any[]).map(item => deepClone(item)) as T;
+  }
+  if (typeof obj === 'object') {
+    const clonedObj = {} as T;
+    for (const key in obj) {
+      if (Object.prototype.hasOwnProperty.call(obj, key)) {
+        clonedObj[key] = deepClone(obj[key]);
+      }
+    }
+    return clonedObj;
+  }
+  return obj;
+}
+
+export function mergeObjects<T extends Record<string, any>>(target: T, source: Partial<T>): T {
+  return { ...target, ...source };
+}
+
+export function hasOwnProperty<T>(obj: T, prop: PropertyKey): boolean {
+  return Object.prototype.hasOwnProperty.call(obj, prop);
+}
+
+export function omit<T extends Record<string, any>, K extends keyof T>(obj: T, keysToOmit: K[]): Omit<T, K> {
+  const newObj = { ...obj };
+  for (const key of keysToOmit) {
+    delete newObj[key];
+  }
+  return newObj;
+}
+
+export function pick<T extends Record<string, any>, K extends keyof T>(obj: T, keysToPick: K[]): Pick<T, K> {
+  const newObj = {} as Pick<T, K>;
+  for (const key of keysToPick) {
+    if (hasOwnProperty(obj, key)) {
+      newObj[key] = obj[key];
+    }
+  }
+  return newObj;
+}
+
+export function mapObjectKeys<T extends Record<string, any>, U extends Record<string, any>>(obj: T, mapper: (key: keyof T) => keyof U): U {
+  const newObj = {} as U;
+  for (const key in obj) {
+    if (hasOwnProperty(obj, key)) {
+      const newKey = mapper(key);
+      newObj[newKey] = obj[key];
+    }
+  }
+  return newObj;
+}
+
+export function convertObjectToQueryParams(obj: Record<string, any>): string {
+  if (!isObject(obj)) return '';
+  const params = Object.entries(obj)
+    .filter(([, value]) => value !== undefined && value !== null)
+    .map(([key, value]) => {
+      if (Array.isArray(value)) {
+        return value.map(item => `${encodeURIComponent(key)}=${encodeURIComponent(item)}`).join('&');
+      }
+      return `${encodeURIComponent(key)}=${encodeURIComponent(value)}`;
+    });
+  return params.join('&');
+}
+
+export function convertQueryParamsToObject(queryString: string): Record<string, string | string[]> {
+  if (!isNonEmptyString(queryString)) return {};
+  const params: Record<string, string | string[]> = {};
+  const query = queryString.startsWith('?') ? queryString.substring(1) : queryString;
+  query.split('&').forEach(pair => {
+    const [key, value] = pair.split('=').map(decodeURIComponent);
+    if (key in params) {
+      if (Array.isArray(params[key])) {
+        (params[key] as string[]).push(value);
+      } else {
+        params[key] = [params[key] as string, value];
+      }
+    } else {
+      params[key] = value;
+    }
+  });
+  return params;
+}
+
+export class StorageService {
+  private static instance: StorageService;
+
+  private constructor() { }
+
+  public static getInstance(): StorageService {
+    if (!StorageService.instance) {
+      StorageService.instance = new StorageService();
+    }
+    return StorageService.instance;
+  }
+
+  public setItem<T>(key: string, value: T, storage: 'local' | 'session' = 'local'): ServiceOperationResult<boolean> {
+    try {
+      const serializedValue = JSON.stringify(value);
+      if (storage === 'local') {
+        localStorage.setItem(key, serializedValue);
+      } else {
+        sessionStorage.setItem(key, serializedValue);
+      }
+      return { success: true, data: true };
+    } catch (e: any) {
+      return { success: false, error: e.message, errorCode: 500 };
+    }
+  }
+
+  public getItem<T>(key: string, storage: 'local' | 'session' = 'local'): ServiceOperationResult<T | null> {
+    try {
+      const storedValue = storage === 'local' ? localStorage.getItem(key) : sessionStorage.getItem(key);
+      if (storedValue === null) {
+        return { success: true, data: null };
+      }
+      return { success: true, data: JSON.parse(storedValue) as T };
+    } catch (e: any) {
+      return { success: false, error: e.message, errorCode: 500 };
+    }
+  }
+
+  public removeItem(key: string, storage: 'local' | 'session' = 'local'): ServiceOperationResult<boolean> {
+    try {
+      if (storage === 'local') {
+        localStorage.removeItem(key);
+      } else {
+        sessionStorage.removeItem(key);
+      }
+      return { success: true, data: true };
+    } catch (e: any) {
+      return { success: false, error: e.message, errorCode: 500 };
+    }
+  }
+
+  public clear(storage: 'local' | 'session' = 'local'): ServiceOperationResult<boolean> {
+    try {
+      if (storage === 'local') {
+        localStorage.clear();
+      } else {
+        sessionStorage.clear();
+      }
+      return { success: true, data: true };
+    } catch (e: any) {
+      return { success: false, error: e.message, errorCode: 500 };
+    }
+  }
+}
+
+export class InMemoryCache {
+  private cache: Map<string, CacheEntry<any>> = new Map();
+  private static instance: InMemoryCache;
+
+  private constructor() { }
+
+  public static getInstance(): InMemoryCache {
+    if (!InMemoryCache.instance) {
+      InMemoryCache.instance = new InMemoryCache();
+    }
+    return InMemoryCache.instance;
+  }
+
+  public set<T>(key: string, value: T, ttlMs: number = 60000): void {
+    const entry: CacheEntry<T> = {
+      value,
+      timestamp: Date.now(),
+      ttl: ttlMs,
+    };
+    this.cache.set(key, entry);
+  }
+
+  public get<T>(key: string): T | undefined {
+    const entry = this.cache.get(key);
+    if (!entry) {
+      return undefined;
+    }
+    const isExpired = Date.now() - entry.timestamp > entry.ttl;
+    if (isExpired) {
+      this.cache.delete(key);
+      return undefined;
+    }
+    return entry.value as T;
+  }
+
+  public delete(key: string): boolean {
+    return this.cache.delete(key);
+  }
+
+  public clear(): void {
+    this.cache.clear();
+  }
+
+  public has(key: string): boolean {
+    return this.cache.has(key);
+  }
+
+  public size(): number {
+    this.cleanExpired();
+    return this.cache.size;
+  }
+
+  private cleanExpired(): void {
+    const now = Date.now();
+    for (const [key, entry] of this.cache.entries()) {
+      if (now - entry.timestamp > entry.ttl) {
+        this.cache.delete(key);
+      }
+    }
+  }
+}
+
+export class EventEmitterService {
+  private subjects: Map<string, Subject<any>> = new Map();
+  private static instance: EventEmitterService;
+
+  private constructor() { }
+
+  public static getInstance(): EventEmitterService {
+    if (!EventEmitterService.instance) {
+      EventEmitterService.instance = new EventEmitterService();
+    }
+    return EventEmitterService.instance;
+  }
+
+  public emit<T>(event: string, data?: T): void {
+    if (!this.subjects.has(event)) {
+      this.subjects.set(event, new Subject<T>());
+    }
+    this.subjects.get(event)!.next(data);
+  }
+
+  public on<T>(event: string): Observable<T> {
+    if (!this.subjects.has(event)) {
+      this.subjects.set(event, new Subject<T>());
+    }
+    return this.subjects.get(event)! as Observable<T>;
+  }
+
+  public off(event: string): void {
+    if (this.subjects.has(event)) {
+      this.subjects.get(event)!.complete();
+      this.subjects.delete(event);
+    }
+  }
+
+  public destroy(): void {
+    this.subjects.forEach(subject => subject.complete());
+    this.subjects.clear();
+  }
+}
+
+export class LoggerService {
+  private static instance: LoggerService;
+  private minLogLevel: LogLevel = LogLevel.Info;
+
+  private constructor() { }
+
+  public static getInstance(): LoggerService {
+    if (!LoggerService.instance) {
+      LoggerService.instance = new LoggerService();
+    }
+    return LoggerService.instance;
+  }
+
+  public setMinLogLevel(level: LogLevel): void {
+    this.minLogLevel = level;
+  }
+
+  private log(level: LogLevel, message: string, ...args: any[]): void {
+    if (level < this.minLogLevel) return;
+
+    const timestamp = new Date().toISOString();
+    const formattedMessage = `[${timestamp}] [${LogLevel[level].toUpperCase()}] ${message}`;
+
+    switch (level) {
+      case LogLevel.Debug: console.debug(formattedMessage, ...args); break;
+      case LogLevel.Info: console.info(formattedMessage, ...args); break;
+      case LogLevel.Warn: console.warn(formattedMessage, ...args); break;
+      case LogLevel.Error: console.error(formattedMessage, ...args); break;
+      case LogLevel.Critical: console.error(formattedMessage, ...args); break;
+      default: console.log(formattedMessage, ...args); break;
+    }
+  }
+
+  public debug(message: string, ...args: any[]): void {
+    this.log(LogLevel.Debug, message, ...args);
+  }
+
+  public info(message: string, ...args: any[]): void {
+    this.log(LogLevel.Info, message, ...args);
+  }
+
+  public warn(message: string, ...args: any[]): void {
+    this.log(LogLevel.Warn, message, ...args);
+  }
+
+  public error(message: string, ...args: any[]): void {
+    this.log(LogLevel.Error, message, ...args);
+  }
+
+  public critical(message: string, ...args: any[]): void {
+    this.log(LogLevel.Critical, message, ...args);
+  }
+}
+
+export class ReactiveStore<T> {
+  private state: BehaviorSubject<T>;
+  public state$: Observable<T>;
+
+  constructor(initialState: T) {
+    this.state = new BehaviorSubject(initialState);
+    this.state$ = this.state.asObservable();
+  }
+
+  public getSnapshot(): T {
+    return this.state.getValue();
+  }
+
+  public setState(newState: Partial<T>): void {
+    const currentState = this.getSnapshot();
+    this.state.next({ ...currentState, ...newState });
+  }
+
+  public updateState(updater: (currentState: T) => T): void {
+    const currentState = this.getSnapshot();
+    this.state.next(updater(currentState));
+  }
+
+  public select<K>(selector: (state: T) => K): Observable<K> {
+    return this.state$.pipe(
+      map(state => selector(state)),
+      distinctUntilChanged((prev, curr) => JSON.stringify(prev) === JSON.stringify(curr))
+    );
+  }
+
+  public resetState(initialState: T): void {
+    this.state.next(initialState);
+  }
+
+  public destroy(): void {
+    this.state.complete();
+  }
+}
+
+interface UserSettings {
+  theme: 'light' | 'dark';
+  notificationsEnabled: boolean;
+  language: string;
+  rememberLogin: boolean;
+}
+
+export const userSettingsStore = new ReactiveStore<UserSettings>({
+  theme: 'light',
+  notificationsEnabled: true,
+  language: 'en-US',
+  rememberLogin: false,
+});
+
+export function debounce<F extends (...args: any[]) => any>(func: F, delay: number): (...args: Parameters<F>) => void {
+  let timeoutId: ReturnType<typeof setTimeout> | null = null;
+  return function (this: any, ...args: Parameters<F>) {
+    const context = this;
+    if (timeoutId) {
+      clearTimeout(timeoutId);
+    }
+    timeoutId = setTimeout(() => {
+      func.apply(context, args);
+      timeoutId = null;
+    }, delay);
+  };
+}
+
+export function throttle<F extends (...args: any[]) => any>(func: F, limit: number): (...args: Parameters<F>) => void {
+  let inThrottle: boolean;
+  let lastResult: ReturnType<F>;
+  let lastArgs: Parameters<F>;
+  let lastThis: any;
+
+  return function (this: any, ...args: Parameters<F>) {
+    lastArgs = args;
+    lastThis = this;
+    if (!inThrottle) {
+      inThrottle = true;
+      setTimeout(() => (inThrottle = false), limit);
+      lastResult = func.apply(lastThis, lastArgs);
+    }
+    return lastResult;
+  };
+}
+
+export function retryOperation<T>(
+  operation: () => Promise<T>,
+  retries: number,
+  delayMs: number,
+  onError?: (error: any, attempt: number) => void
+): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const attempt = (currentAttempt: number) => {
+      operation()
+        .then(resolve)
+        .catch(error => {
+          if (currentAttempt < retries) {
+            onError?.(error, currentAttempt + 1);
+            setTimeout(() => attempt(currentAttempt + 1), delayMs);
+          } else {
+            reject(error);
+          }
+        });
+    };
+    attempt(0);
+  });
+}
+
+export function generateId(prefix: string = 'id_'): string {
+  return prefix + Math.random().toString(36).substr(2, 9) + Date.now().toString(36);
+}
+
+export function createImmutableUpdater<T>(initialState: T) {
+  return {
+    set: (path: string | string[], value: any, state: T): T => {
+      const pathParts = Array.isArray(path) ? path : path.split('.');
+      if (pathParts.length === 0) {
+        return value;
+      }
+      const newRoot = deepClone(state);
+      let current: any = newRoot;
+      for (let i = 0; i < pathParts.length - 1; i++) {
+        const part = pathParts[i];
+        if (!isObject(current[part]) && !isArray(current[part])) {
+          current[part] = {};
+        }
+        current = current[part];
+      }
+      current[pathParts[pathParts.length - 1]] = value;
+      return newRoot;
+    },
+    update: (path: string | string[], updater: (prev: any) => any, state: T): T => {
+      const pathParts = Array.isArray(path) ? path : path.split('.');
+      if (pathParts.length === 0) {
+        return updater(state);
+      }
+      const newRoot = deepClone(state);
+      let current: any = newRoot;
+      let parent: any = null;
+      let lastPart: string | number | undefined;
+
+      for (let i = 0; i < pathParts.length; i++) {
+        const part = pathParts[i];
+        if (i === pathParts.length - 1) {
+          lastPart = part;
+          break;
+        }
+        if (!isObject(current[part]) && !isArray(current[part])) {
+          current[part] = {};
+        }
+        parent = current;
+        current = current[part];
+      }
+
+      if (lastPart !== undefined && current && hasOwnProperty(current, lastPart)) {
+        current[lastPart] = updater(current[lastPart]);
+      } else if (lastPart !== undefined) {
+        current[lastPart] = updater(undefined);
+      }
+      return newRoot;
+    },
+    remove: (path: string | string[], state: T): T => {
+      const pathParts = Array.isArray(path) ? path : path.split('.');
+      if (pathParts.length === 0) {
+        return initialState;
+      }
+      const newRoot = deepClone(state);
+      let current: any = newRoot;
+      for (let i = 0; i < pathParts.length - 1; i++) {
+        const part = pathParts[i];
+        if (!isObject(current[part]) && !isArray(current[part])) {
+          return newRoot;
+        }
+        current = current[part];
+      }
+      const lastPart = pathParts[pathParts.length - 1];
+      if (Array.isArray(current) && isNumber(parseInt(lastPart, 10)) && !isNaN(parseInt(lastPart, 10))) {
+        const index = parseInt(lastPart, 10);
+        if (index >= 0 && index < current.length) {
+          current.splice(index, 1);
+        }
+      } else if (isObject(current) && hasOwnProperty(current, lastPart)) {
+        delete current[lastPart];
+      }
+      return newRoot;
+    },
+    get: (path: string | string[], state: T): any => {
+      const pathParts = Array.isArray(path) ? path : path.split('.');
+      let current: any = state;
+      for (const part of pathParts) {
+        if (!isObject(current) && !isArray(current)) {
+          return undefined;
+        }
+        current = current[part];
+        if (current === undefined) {
+          return undefined;
+        }
+      }
+      return current;
+    }
+  };
+}
+
+export const immutableUpdater = createImmutableUpdater({});
+
+export function calculateAverage(numbers: number[]): number {
+  if (!isArray(numbers) || numbers.length === 0) return 0;
+  const sum = numbers.reduce((acc, num) => acc + num, 0);
+  return sum / numbers.length;
+}
+
+export function calculateMedian(numbers: number[]): number {
+  if (!isArray(numbers) || numbers.length === 0) return 0;
+  const sortedNumbers = [...numbers].sort((a, b) => a - b);
+  const mid = Math.floor(sortedNumbers.length / 2);
+  return sortedNumbers.length % 2 === 0
+    ? (sortedNumbers[mid - 1] + sortedNumbers[mid]) / 2
+    : sortedNumbers[mid];
+}
+
+export function calculateStandardDeviation(numbers: number[]): number {
+  if (!isArray(numbers) || numbers.length < 2) return 0;
+  const mean = calculateAverage(numbers);
+  const variance = numbers.reduce((sum, num) => sum + Math.pow(num - mean, 2), 0) / (numbers.length - 1);
+  return Math.sqrt(variance);
+}
+
+export function parseCsv(csvString: string, delimiter: string = ',', hasHeader: boolean = true): string[][] {
+  if (!isNonEmptyString(csvString)) return [];
+  const lines = csvString.trim().split(/\r?\n/);
+  if (lines.length === 0) return [];
+  const result: string[][] = [];
+  let startIndex = hasHeader ? 1 : 0;
+  for (let i = startIndex; i < lines.length; i++) {
+    result.push(lines[i].split(delimiter));
+  }
+  return result;
+}
+
+export function generateCsv(data: string[][], delimiter: string = ',', includeHeader: boolean = true, header?: string[]): string {
+  if (!isArray(data)) return '';
+  let csv = '';
+  if (includeHeader && header) {
+    csv += header.join(delimiter) + '\n';
+  } else if (includeHeader && data.length > 0) {
+    csv += Object.keys(data[0]).join(delimiter) + '\n';
+  }
+
+  csv += data.map(row => row.join(delimiter)).join('\n');
+  return csv;
+}
+
+export function groupArrayByProperty<T>(array: T[], property: keyof T): Record<string, T[]> {
+  if (!isArray(array)) return {};
+  return array.reduce((acc, item) => {
+    const key = String(item[property]);
+    if (!acc[key]) {
+      acc[key] = [];
+    }
+    acc[key].push(item);
+    return acc;
+  }, {} as Record<string, T[]>);
+}
+
+export function getEnumKeys<T extends Record<string, any>>(enumObject: T): Array<keyof T> {
+  return Object.keys(enumObject).filter(key => isNaN(Number(key))) as Array<keyof T>;
+}
+
+export function getEnumValues<T extends Record<string, any>>(enumObject: T): Array<T[keyof T]> {
+  return Object.values(enumObject).filter(value => isString(value) || isNumber(value)) as Array<T[keyof T]>;
+}
+
+export function mapEnumToSelectOptions<T extends Record<string, any>>(enumObject: T): { value: T[keyof T], label: string }[] {
+  return getEnumKeys(enumObject).map(key => ({
+    value: enumObject[key],
+    label: String(enumObject[key]).replace(/([A-Z])/g, ' $1').trim(),
+  }));
+}
+
+export function partitionArray<T>(array: T[], predicate: (item: T) => boolean): [T[], T[]] {
+  if (!isArray(array)) return [[], []];
+  const truthy: T[] = [];
+  const falsy: T[] = [];
+  array.forEach(item => {
+    if (predicate(item)) {
+      truthy.push(item);
+    } else {
+      falsy.push(item);
+    }
+  });
+  return [truthy, falsy];
+}
+
+export function isSubset<T>(arr1: T[], arr2: T[]): boolean {
+  if (!isArray(arr1) || !isArray(arr2)) return false;
+  return arr1.every(item => arr2.includes(item));
+}
+
+export function findMissingElements<T>(source: T[], target: T[]): T[] {
+  if (!isArray(source) || !isArray(target)) return [];
+  const targetSet = new Set(target);
+  return source.filter(item => !targetSet.has(item));
+}
+
+export function getIntersection<T>(arr1: T[], arr2: T[]): T[] {
+  if (!isArray(arr1) || !isArray(arr2)) return [];
+  const set2 = new Set(arr2);
+  return [...new Set(arr1.filter(item => set2.has(item)))];
+}
+
+export function getDifference<T>(arr1: T[], arr2: T[]): T[] {
+  if (!isArray(arr1) || !isArray(arr2)) return [];
+  const set1 = new Set(arr1);
+  const set2 = new Set(arr2);
+  return [...arr1.filter(x => !set2.has(x)), ...arr2.filter(x => !set1.has(x))];
+}
+
+export function getUnion<T>(arr1: T[], arr2: T[]): T[] {
+  if (!isArray(arr1) || !isArray(arr2)) return [];
+  return Array.from(new Set([...arr1, ...arr2]));
+}
+
+export class CookieService {
+  private static instance: CookieService;
+
+  private constructor() { }
+
+  public static getInstance(): CookieService {
+    if (!CookieService.instance) {
+      CookieService.instance = new CookieService();
+    }
+    return CookieService.instance;
+  }
+
+  public setCookie(name: string, value: string, days: number = 7, path: string = '/'): ServiceOperationResult<boolean> {
+    try {
+      let expires = '';
+      if (days) {
+        const date = new Date();
+        date.setTime(date.getTime() + (days * 24 * 60 * 60 * 1000));
+        expires = `; expires=${date.toUTCString()}`;
+      }
+      document.cookie = `${name}=${encodeURIComponent(value) || ''}${expires}; path=${path}`;
+      return { success: true, data: true };
+    } catch (e: any) {
+      return { success: false, error: e.message, errorCode: 500 };
+    }
+  }
+
+  public getCookie(name: string): ServiceOperationResult<string | null> {
+    try {
+      const nameEQ = `${name}=`;
+      const ca = document.cookie.split(';');
+      for (let i = 0; i < ca.length; i++) {
+        let c = ca[i];
+        while (c.charAt(0) === ' ') c = c.substring(1, c.length);
+        if (c.indexOf(nameEQ) === 0) {
+          return { success: true, data: decodeURIComponent(c.substring(nameEQ.length, c.length)) };
+        }
+      }
+      return { success: true, data: null };
+    } catch (e: any) {
+      return { success: false, error: e.message, errorCode: 500 };
+    }
+  }
+
+  public deleteCookie(name: string, path: string = '/'): ServiceOperationResult<boolean> {
+    try {
+      document.cookie = `${name}=; Max-Age=-99999999; path=${path}`;
+      return { success: true, data: true };
+    } catch (e: any) {
+      return { success: false, error: e.message, errorCode: 500 };
+    }
+  }
+}
+
+export function isBrowser(): boolean {
+  return typeof window !== 'undefined' && typeof window.document !== 'undefined';
+}
+
+export function isNode(): boolean {
+  return typeof process !== 'undefined' && process.versions != null && process.versions.node != null;
+}
+
+export function getNavigatorLanguage(): string {
+  if (isBrowser() && navigator.language) {
+    return navigator.language;
+  }
+  return 'en-US';
+}
+
+export function getBrowserDarkModePreference(): boolean {
+  if (isBrowser() && window.matchMedia) {
+    return window.matchMedia('(prefers-color-scheme: dark)').matches;
+  }
+  return false;
+}
+
+export class ApiClient {
+  private baseUrl: string;
+  private defaultHeaders: HeadersInit;
+  private static instance: ApiClient;
+
+  private constructor(baseUrl: string, defaultHeaders: HeadersInit = {}) {
+    this.baseUrl = baseUrl;
+    this.defaultHeaders = {
+      'Content-Type': 'application/json',
+      'Accept': 'application/json',
+      ...defaultHeaders,
+    };
+  }
+
+  public static getInstance(baseUrl?: string, defaultHeaders?: HeadersInit): ApiClient {
+    if (!ApiClient.instance) {
+      ApiClient.instance = new ApiClient(baseUrl || getAppConfig().apiUrl, defaultHeaders);
+    } else if (baseUrl && ApiClient.instance.baseUrl !== baseUrl) {
+      ApiClient.instance.baseUrl = baseUrl;
+    }
+    return ApiClient.instance;
+  }
+
+  private async request<T>(
+    method: 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH',
+    endpoint: string,
+    data?: any,
+    headers?: HeadersInit,
+    queryParams?: Record<string, any>
+  ): Promise<ServiceOperationResult<T>> {
+    const url = new URL(`${this.baseUrl}${endpoint}`);
+    if (queryParams) {
+      url.search = convertObjectToQueryParams(queryParams);
+    }
+
+    const options: RequestInit = {
+      method,
+      headers: { ...this.defaultHeaders, ...headers },
+      signal: AbortSignal.timeout(getAppConfig().timeoutMs),
+    };
+
+    if (data && (method === 'POST' || method === 'PUT' || method === 'PATCH')) {
+      options.body = JSON.stringify(data);
+    }
+
+    try {
+      const response = await fetch(url.toString(), options);
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({ message: response.statusText }));
+        return { success: false, error: errorData.message || 'API error', errorCode: response.status };
+      }
+      const responseData = await response.json() as T;
+      return { success: true, data: responseData };
+    } catch (e: any) {
+      if (e.name === 'AbortError') {
+        return { success: false, error: 'Request timed out', errorCode: 408 };
+      }
+      return { success: false, error: e.message || 'Network error', errorCode: 503 };
+    }
+  }
+
+  public get<T>(endpoint: string, queryParams?: Record<string, any>, headers?: HeadersInit): Promise<ServiceOperationResult<T>> {
+    return this.request<T>('GET', endpoint, undefined, headers, queryParams);
+  }
+
+  public post<T>(endpoint: string, data: any, headers?: HeadersInit): Promise<ServiceOperationResult<T>> {
+    return this.request<T>('POST', endpoint, data, headers);
+  }
+
+  public put<T>(endpoint: string, data: any, headers?: HeadersInit): Promise<ServiceOperationResult<T>> {
+    return this.request<T>('PUT', endpoint, data, headers);
+  }
+
+  public delete<T>(endpoint: string, headers?: HeadersInit): Promise<ServiceOperationResult<T>> {
+    return this.request<T>('DELETE', endpoint, undefined, headers);
+  }
+
+  public patch<T>(endpoint: string, data: any, headers?: HeadersInit): Promise<ServiceOperationResult<T>> {
+    return this.request<T>('PATCH', endpoint, data, headers);
+  }
+}
+
+export class DataFetcherService<T> {
+  private dataSubject = new BehaviorSubject<T | undefined>(undefined);
+  public readonly data$: Observable<T | undefined> = this.dataSubject.asObservable();
+  private loadingSubject = new BehaviorSubject<boolean>(false);
+  public readonly loading$: Observable<boolean> = this.loadingSubject.asObservable().pipe(distinctUntilChanged());
+  private errorSubject = new BehaviorSubject<string | undefined>(undefined);
+  public readonly error$: Observable<string | undefined> = this.errorSubject.asObservable().pipe(distinctUntilChanged());
+
+  private fetchFunction: () => Promise<ServiceOperationResult<T>>;
+  private readonly cacheKey?: string;
+  private readonly cacheService: InMemoryCache;
+  private readonly eventEmitter: EventEmitterService;
+
+  constructor(
+    fetchFunction: () => Promise<ServiceOperationResult<T>>,
+    options?: { cacheKey?: string; autoFetch?: boolean; ttlMs?: number; }
+  ) {
+    this.fetchFunction = fetchFunction;
+    this.cacheKey = options?.cacheKey;
+    this.cacheService = InMemoryCache.getInstance();
+    this.eventEmitter = EventEmitterService.getInstance();
+
+    if (options?.autoFetch) {
+      this.fetch(options.ttlMs).catch(e => LoggerService.getInstance().error(`Auto-fetch failed for ${this.cacheKey || 'unknown'}:`, e));
+    }
+
+    if (this.cacheKey) {
+      this.eventEmitter.on<string>(`cache-invalidated-${this.cacheKey}`).subscribe(() => this.refetch());
+    }
+  }
+
+  public async fetch(ttlMs?: number): Promise<ServiceOperationResult<T>> {
+    this.loadingSubject.next(true);
+    this.errorSubject.next(undefined);
+
+    if (this.cacheKey) {
+      const cachedData = this.cacheService.get<T>(this.cacheKey);
+      if (cachedData !== undefined) {
+        this.dataSubject.next(cachedData);
+        this.loadingSubject.next(false);
+        LoggerService.getInstance().debug(`Data loaded from cache for ${this.cacheKey}`);
+        return { success: true, data: cachedData };
+      }
+    }
+
+    try {
+      const result = await this.fetchFunction();
+      if (result.success && result.data !== undefined) {
+        this.dataSubject.next(result.data);
+        if (this.cacheKey) {
+          this.cacheService.set(this.cacheKey, result.data, ttlMs);
+          LoggerService.getInstance().debug(`Data cached for ${this.cacheKey} with TTL ${ttlMs || 'default'}`);
+        }
+        return result;
+      } else {
+        this.errorSubject.next(result.error);
+        return result;
+      }
+    } catch (e: any) {
+      this.errorSubject.next(e.message || 'An unexpected error occurred during fetch.');
+      LoggerService.getInstance().error(`Fetch error for ${this.cacheKey || 'unknown'}:`, e);
+      return { success: false, error: e.message || 'An unexpected error occurred.' };
+    } finally {
+      this.loadingSubject.next(false);
+    }
+  }
+
+  public refetch(): Promise<ServiceOperationResult<T>> {
+    if (this.cacheKey) {
+      this.cacheService.delete(this.cacheKey);
+    }
+    return this.fetch();
+  }
+
+  public invalidateCache(): void {
+    if (this.cacheKey) {
+      this.cacheService.delete(this.cacheKey);
+      this.eventEmitter.emit(`cache-invalidated-${this.cacheKey}`, this.cacheKey);
+      LoggerService.getInstance().info(`Cache invalidated for ${this.cacheKey}`);
+    }
+  }
+
+  public updateLocalData(updater: (currentData: T | undefined) => T): void {
+    const updated = updater(this.dataSubject.getValue());
+    this.dataSubject.next(updated);
+    if (this.cacheKey) {
+      this.cacheService.set(this.cacheKey, updated);
+      LoggerService.getInstance().debug(`Local data updated and re-cached for ${this.cacheKey}`);
+    }
+  }
+
+  public getSnapshot(): T | undefined {
+    return this.dataSubject.getValue();
+  }
+
+  public isLoading(): boolean {
+    return this.loadingSubject.getValue();
+  }
+
+  public getError(): string | undefined {
+    return this.errorSubject.getValue();
+  }
+
+  public destroy(): void {
+    this.dataSubject.complete();
+    this.loadingSubject.complete();
+    this.errorSubject.complete();
+  }
+}
+
+export type FormValidationRules<T> = {
+  [K in keyof T]?: (value: T[K], formData: T) => string | undefined;
+};
+
+export type FormValidationErrors<T> = {
+  [K in keyof T]?: string | undefined;
+};
+
+export function validateFormData<T extends Record<string, any>>(
+  formData: T,
+  rules: FormValidationRules<T>
+): FormValidationErrors<T> {
+  const errors: FormValidationErrors<T> = {};
+  for (const key in rules) {
+    if (hasOwnProperty(rules, key) && rules[key]) {
+      const error = rules[key]!(formData[key], formData);
+      if (error) {
+        errors[key] = error;
+      }
+    }
+  }
+  return errors;
+}
+
+export function hasValidationErrors<T>(errors: FormValidationErrors<T>): boolean {
+  return Object.values(errors).some(error => error !== undefined);
+}
+
+export const required = (value: any) => (isNonEmptyString(value) || isNumber(value)) ? undefined : 'This field is required.';
+export const minLength = (min: number) => (value: string) => value.length >= min ? undefined : `Minimum length is ${min}.`;
+export const maxLength = (max: number) => (value: string) => value.length <= max ? undefined : `Maximum length is ${max}.`;
+export const isEmail = (value: string) => isValidEmail(value) ? undefined : 'Invalid email format.';
+export const isPositive = (value: number) => isPositiveNumber(value) ? undefined : 'Must be a positive number.';
+
+export class DebouncedInputHandler<T> {
+  private valueSubject: BehaviorSubject<T>;
+  public readonly value$: Observable<T>;
+  private readonly debounceTime: number;
+  private readonly externalUpdater: (value: T) => void;
+  private debounceTimeout: ReturnType<typeof setTimeout> | null = null;
+
+  constructor(initialValue: T, debounceTime: number, externalUpdater: (value: T) => void) {
+    this.valueSubject = new BehaviorSubject(initialValue);
+    this.value$ = this.valueSubject.asObservable();
+    this.debounceTime = debounceTime;
+    this.externalUpdater = externalUpdater;
+  }
+
+  public updateValue(newValue: T): void {
+    this.valueSubject.next(newValue);
+    if (this.debounceTimeout) {
+      clearTimeout(this.debounceTimeout);
+    }
+    this.debounceTimeout = setTimeout(() => {
+      this.externalUpdater(this.valueSubject.getValue());
+      this.debounceTimeout = null;
+    }, this.debounceTime);
+  }
+
+  public getValue(): T {
+    return this.valueSubject.getValue();
+  }
+
+  public destroy(): void {
+    if (this.debounceTimeout) {
+      clearTimeout(this.debounceTimeout);
+    }
+    this.valueSubject.complete();
+  }
+}
+
+export function flattenObject(obj: Record<string, any>, prefix: string = '', separator: string = '.'): Record<string, any> {
+  const result: Record<string, any> = {};
+  for (const key in obj) {
+    if (hasOwnProperty(obj, key)) {
+      const newKey = prefix ? `${prefix}${separator}${key}` : key;
+      if (isObject(obj[key]) && !isArray(obj[key]) && Object.keys(obj[key]).length > 0) {
+        Object.assign(result, flattenObject(obj[key], newKey, separator));
+      }
+    }
+  }
+  return result;
+}
+
+export function unflattenObject(obj: Record<string, any>, separator: string = '.'): Record<string, any> {
+  const result: Record<string, any> = {};
+  for (const key in obj) {
+    if (hasOwnProperty(obj, key)) {
+      const parts = key.split(separator);
+      let current: any = result;
+      for (let i = 0; i < parts.length - 1; i++) {
+        const part = parts[i];
+        if (!isObject(current[part])) {
+          current[part] = {};
+        }
+        current = current[part];
+      }
+      current[parts[parts.length - 1]] = obj[key];
+    }
+  }
+  return result;
+}
+
+export function findPathInObject(obj: Record<string, any>, targetValue: any, currentPath: string[] = []): string[] | undefined {
+  if (isObject(obj) || isArray(obj)) {
+    for (const key in obj) {
+      if (hasOwnProperty(obj, key)) {
+        const value = obj[key];
+        const newPath = [...currentPath, key];
+        if (value === targetValue) {
+          return newPath;
+        }
+        const foundPath = findPathInObject(value, targetValue, newPath);
+        if (foundPath) {
+          return foundPath;
+        }
+      }
+    }
+  }
+  return undefined;
+}
+
+export function getObjectValueByPath(obj: Record<string, any>, path: string | string[]): any | undefined {
+  const pathParts = Array.isArray(path) ? path : path.split('.');
+  let current: any = obj;
+  for (const part of pathParts) {
+    if (!isObject(current) && !isArray(current)) {
+      return undefined;
+    }
+    current = current[part];
+    if (current === undefined) {
+      return undefined;
+    }
+  }
+  return current;
+}
+
+export function setObjectValueByPath(obj: Record<string, any>, path: string | string[], value: any): Record<string, any> {
+  const newObj = deepClone(obj);
+  const pathParts = Array.isArray(path) ? path : path.split('.');
+  let current: any = newObj;
+
+  for (let i = 0; i < pathParts.length - 1; i++) {
+    const part = pathParts[i];
+    if (!isObject(current[part]) && !isArray(current[part])) {
+      current[part] = {};
+    }
+    current = current[part];
+  }
+  current[pathParts[pathParts.length - 1]] = value;
+  return newObj;
+}
+
+export function generateV4UUID(): string {
+  if (typeof crypto !== 'undefined' && crypto.randomUUID) {
+    return crypto.randomUUID();
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) {
+    const r = Math.random() * 16 | 0, v = c === 'x' ? r : (r & 0x3 | 0x8);
+    return v.toString(16);
+  });
+}
+
+type Task<T> = () => Promise<T>;
+
+export class TaskQueue {
+  private queue: Array<{ task: Task<any>; resolve: Function; reject: Function }> = [];
+  private isRunning: boolean = false;
+  private concurrencyLimit: number;
+  private activeTasks: number = 0;
+
+  constructor(concurrencyLimit: number = 1) {
+    if (!isPositiveNumber(concurrencyLimit)) {
+      throw new Error('Concurrency limit must be a positive number.');
+    }
+    this.concurrencyLimit = concurrencyLimit;
+  }
+
+  public async add<T>(task: Task<T>): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      this.queue.push({ task, resolve, reject });
+      this.processQueue();
+    });
+  }
+
+  private processQueue(): void {
+    if (this.isRunning || this.queue.length === 0 || this.activeTasks >= this.concurrencyLimit) {
+      return;
+    }
+
+    this.isRunning = true;
+    while (this.queue.length > 0 && this.activeTasks < this.concurrencyLimit) {
+      const { task, resolve, reject } = this.queue.shift()!;
+      this.activeTasks++;
+
+      task()
+        .then(result => {
+          resolve(result);
+        })
+        .catch(error => {
+          reject(error);
+        })
+        .finally(() => {
+          this.activeTasks--;
+          this.processQueue();
+          if (this.queue.length === 0 && this.activeTasks === 0) {
+            this.isRunning = false;
+          }
+        });
+    }
+  }
+
+  public getQueueSize(): number {
+    return this.queue.length;
+  }
+
+  public getActiveTasksCount(): number {
+    return this.activeTasks;
+  }
+
+  public clearQueue(): void {
+    this.queue = [];
+  }
+}
+
+export function calculateReadingTime(text: string, wordsPerMinute: number = 200): number {
+  if (!isNonEmptyString(text)) return 0;
+  const wordCount = text.split(/\s+/).filter(Boolean).length;
+  return Math.ceil(wordCount / wordsPerMinute);
+}
+
+export function stripHtmlTags(html: string): string {
+  if (!isNonEmptyString(html)) return '';
+  return html.replace(/<[^>]*>?/gm, '');
+}
+
+export function convertToSentenceCase(text: string): string {
+  if (!isNonEmptyString(text)) return '';
+  const firstChar = text.charAt(0).toUpperCase();
+  const rest = text.slice(1).toLowerCase();
+  return firstChar + rest;
+}
+
+export function getDomainFromUrl(url: string): string | null {
+  try {
+    const urlObj = new URL(url);
+    return urlObj.hostname;
+  } catch (e) {
+    return null;
+  }
+}
+
+export function getQueryParamsFromUrl(url: string): Record<string, string | string[]> {
+  try {
+    const urlObj = new URL(url);
+    return convertQueryParamsToObject(urlObj.search);
+  } catch (e) {
+    return {};
+  }
+}
+
+export function updateQueryParamsInUrl(url: string, paramsToUpdate: Record<string, any>): string {
+  try {
+    const urlObj = new URL(url);
+    const currentParams = convertQueryParamsToObject(urlObj.search);
+    const newParams = { ...currentParams, ...paramsToUpdate };
+    urlObj.search = convertObjectToQueryParams(newParams);
+    return urlObj.toString();
+  } catch (e) {
+    return url;
+  }
+}
+
+export function transformProductItem(product: ProductItem): Partial<ProductItem> {
+  return {
+    id: product.id,
+    name: capitalizeFirstLetter(product.name),
+    price: roundToDecimalPlace(product.price, 2),
+    stockQuantity: Math.max(0, product.stockQuantity),
+    tags: uniqueArray(product.tags.map(tag => tag.toLowerCase())),
+    description: truncateString(product.description, 100),
+  };
+}
+
+export function calculateCartTotal(items: { price: number; quantity: number }[]): number {
+  if (!isArray(items) || items.length === 0) return 0;
+  return items.reduce((total, item) => total + (item.price * item.quantity), 0);
+}
+
+export function applyDiscount(amount: number, discountPercentage: number): number {
+  if (!isNumber(amount) || !isNumber(discountPercentage) || discountPercentage < 0 || discountPercentage > 100) {
+    return amount;
+  }
+  return amount * (1 - discountPercentage / 100);
+}
+
+export function isBetween(value: number, min: number, max: number, inclusive: boolean = true): boolean {
+  if (!isNumber(value) || !isNumber(min) || !isNumber(max)) return false;
+  return inclusive ? (value >= min && value <= max) : (value > min && value < max);
+}
+
+export function isAlphaNumeric(text: string): boolean {
+  if (!isString(text)) return false;
+  return /^[a-z0-9]+$/i.test(text);
+}
+
+export function isNumeric(text: string): boolean {
+  if (!isString(text)) return false;
+  return /^\d+$/.test(text);
+}
+
+export function simpleHash(str: string): number {
+  let hash = 0;
+  for (let i = 0; i < str.length; i++) {
+    const char = str.charCodeAt(i);
+    hash = ((hash << 5) - hash) + char;
+    hash |= 0;
+  }
+  return hash;
+}
+
+export function generateColorFromString(str: string): string {
+  const hash = simpleHash(str);
+  const color = `hsl(${hash % 360}, 70%, 50%)`;
+  return color;
+}
+
+export function timeout(ms: number): Promise<void> {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+export function waitForCondition(conditionFn: () => boolean, intervalMs: number = 100, timeoutMs: number = 5000): Promise<boolean> {
+  return new Promise((resolve) => {
+    const startTime = Date.now();
+    const check = () => {
+      if (conditionFn()) {
+        resolve(true);
+      } else if (Date.now() - startTime > timeoutMs) {
+        resolve(false);
+      } else {
+        setTimeout(check, intervalMs);
+      }
+    };
+    check();
+  });
+}
+
+export interface TableColumn<T> {
+  key: keyof T | string;
+  label: string;
+  sortable?: boolean;
+  formatter?: (value: any, item: T) => string | React.ReactNode;
+  className?: string;
+  isVisible?: boolean;
+}
+
+export function getTableHeaders<T>(columns: TableColumn<T>[]): string[] {
+  return columns.filter(col => col.isVisible !== false).map(col => col.label);
+}
+
+export function getTableRowData<T>(item: T, columns: TableColumn<T>[]): (string | React.ReactNode)[] {
+  return columns.filter(col => col.isVisible !== false).map(col => {
+    const value = typeof col.key === 'string' ? getObjectValueByPath(item as Record<string, any>, col.key) : item[col.key];
+    return col.formatter ? col.formatter(value, item) : String(value || '');
+  });
+}
+
+export function generateUniqueKey(prefix: string = 'key_'): string {
+  return prefix + Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 15);
+}
+
+export function getScrollPosition(): { x: number; y: number } {
+  if (!isBrowser()) return { x: 0, y: 0 };
+  return {
+    x: window.pageXOffset || document.documentElement.scrollLeft,
+    y: window.pageYOffset || document.documentElement.scrollTop,
+  };
+}
+
+export function scrollToTop(behavior: ScrollBehavior = 'smooth'): void {
+  if (!isBrowser()) return;
+  window.scrollTo({ top: 0, behavior });
+}
+
+export function isScrollable(element: HTMLElement): boolean {
+  if (!element) return false;
+  return element.scrollHeight > element.clientHeight || element.scrollWidth > element.clientWidth;
+}
+
+export function getFileSizeDisplay(bytes: number, decimals: number = 2): string {
+  if (bytes === 0) return '0 Bytes';
+  const k = 1024;
+  const dm = decimals < 0 ? 0 : decimals;
+  const sizes = ['Bytes', 'KB', 'MB', 'GB', 'TB', 'PB', 'EB', 'ZB', 'YB'];
+  const i = Math.floor(Math.log(bytes) / Math.log(k));
+  return parseFloat((bytes / Math.pow(k, i)).toFixed(dm)) + ' ' + sizes[i];
+}
+
+export function getFileExtension(filename: string): string {
+  if (!isNonEmptyString(filename)) return '';
+  const parts = filename.split('.');
+  return parts.length > 1 ? parts.pop()!.toLowerCase() : '';
+}
+
+export function isValidFileName(filename: string): boolean {
+  if (!isNonEmptyString(filename)) return false;
+  const illegalChars = /[<>:"/\\|?*\x00-\x1F]/g;
+  return !illegalChars.test(filename) && filename.length <= 255;
+}
+
+interface GraphNode {
+  id: string;
+  value: any;
+  neighbors: string[];
+}
+
+export class GraphService {
+  private nodes: Map<string, GraphNode>;
+
+  constructor(initialNodes?: GraphNode[]) {
+    this.nodes = new Map();
+    initialNodes?.forEach(node => this.addNode(node));
+  }
+
+  public addNode(node: GraphNode): void {
+    if (this.nodes.has(node.id)) {
+      LoggerService.getInstance().warn(`Node with ID ${node.id} already exists.`);
+      return;
+    }
+    this.nodes.set(node.id, deepClone(node));
+  }
+
+  public getNode(id: string): GraphNode | undefined {
+    return deepClone(this.nodes.get(id));
+  }
+
+  public updateNode(id: string, updates: Partial<GraphNode>): ServiceOperationResult<GraphNode> {
+    const node = this.nodes.get(id);
+    if (!node) {
+      return { success: false, error: `Node with ID ${id} not found.` };
+    }
+    const updatedNode = { ...node, ...updates };
+    this.nodes.set(id, updatedNode);
+    return { success: true, data: deepClone(updatedNode) };
+  }
+
+  public removeNode(id: string): boolean {
+    if (!this.nodes.has(id)) return false;
+    this.nodes.delete(id);
+    this.nodes.forEach(node => {
+      node.neighbors = node.neighbors.filter(neighborId => neighborId !== id);
+    });
+    return true;
+  }
+
+  public addEdge(fromId: string, toId: string): ServiceOperationResult<boolean> {
+    const fromNode = this.nodes.get(fromId);
+    const toNode = this.nodes.get(toId);
+    if (!fromNode || !toNode) {
+      return { success: false, error: `One or both nodes (${fromId}, ${toId}) not found.` };
+    }
+    if (!fromNode.neighbors.includes(toId)) {
+      fromNode.neighbors.push(toId);
+    }
+    return { success: true, data: true };
+  }
+
+  public removeEdge(fromId: string, toId: string): ServiceOperationResult<boolean> {
+    const fromNode = this.nodes.get(fromId);
+    if (!fromNode) {
+      return { success: false, error: `Node with ID ${fromId} not found.` };
+    }
+    fromNode.neighbors = fromNode.neighbors.filter(neighborId => neighborId !== toId);
+    return { success: true, data: true };
+  }
+
+  public hasPath(startId: string, endId: string): boolean {
+    if (!this.nodes.has(startId) || !this.nodes.has(endId)) {
+      return false;
+    }
+    if (startId === endId) return true;
+
+    const visited = new Set<string>();
+    const queue: string[] = [startId];
+    visited.add(startId);
+
+    while (queue.length > 0) {
+      const currentId = queue.shift()!;
+      const currentNode = this.nodes.get(currentId)!;
+
+      for (const neighborId of currentNode.neighbors) {
+        if (neighborId === endId) return true;
+        if (!visited.has(neighborId)) {
+          visited.add(neighborId);
+          queue.push(neighborId);
+        }
+      }
+    }
+    return false;
+  }
+
+  public getShortestPath(startId: string, endId: string): string[] | null {
+    if (!this.nodes.has(startId) || !this.nodes.has(endId)) {
+      return null;
+    }
+    if (startId === endId) return [startId];
+
+    const queue: [string, string[]][] = [[startId, [startId]]];
+    const visited = new Set<string>();
+    visited.add(startId);
+
+    while (queue.length > 0) {
+      const [currentId, path] = queue.shift()!;
+      const currentNode = this.nodes.get(currentId)!;
+
+      for (const neighborId of currentNode.neighbors) {
+        const newPath = [...path, neighborId];
+        if (neighborId === endId) {
+          return newPath;
+        }
+        if (!visited.has(neighborId)) {
+          visited.add(neighborId);
+          queue.push([neighborId, newPath]);
+        }
+      }
+    }
+    return null;
+  }
+}
+
+export function calculateAspectRatio(width: number, height: number): { width: number; height: number } {
+  if (!isPositiveNumber(width) || !isPositiveNumber(height)) return { width: 1, height: 1 };
+  const gcd = (a: number, b: number): number => (b === 0 ? a : gcd(b, a % b));
+  const commonDivisor = gcd(width, height);
+  return { width: width / commonDivisor, height: height / commonDivisor };
+}
+
+export function hexToRgb(hex: string): { r: number; g: number; b: number } | null {
+  const shorthandRegex = /^#?([a-f\d])([a-f\d])([a-f\d])$/i;
+  hex = hex.replace(shorthandRegex, function (m, r, g, b) {
+    return r + r + g + g + b + b;
+  });
+  const result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
+  return result ? {
+    r: parseInt(result[1], 16),
+    g: parseInt(result[2], 16),
+    b: parseInt(result[3], 16)
+  } : null;
+}
+
+export function rgbToHex(r: number, g: number, b: number): string {
+  return '#' + ((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1);
+}
+
+export function colorToGrayscale(r: number, g: number, b: number): number {
+  return Math.round(0.299 * r + 0.587 * g + 0.114 * b);
+}
+
+export function getNestedProperty<T>(obj: T, path: string | string[], defaultValue?: any): any {
+  if (!isObject(obj) || obj === null) return defaultValue;
+  const pathParts = Array.isArray(path) ? path : path.split('.');
+  let current: any = obj;
+
+  for (let i = 0; i < pathParts.length; i++) {
+    const part = pathParts[i];
+    if (isObject(current) || isArray(current)) {
+      if (hasOwnProperty(current, part)) {
+        current = current[part];
+      } else {
+        return defaultValue;
+      }
+    } else {
+      return defaultValue;
+    }
+  }
+  return current !== undefined ? current : defaultValue;
+}
+
+export function setNestedProperty<T extends Record<string, any>>(obj: T, path: string | string[], value: any): T {
+  const newObj = deepClone(obj);
+  const pathParts = Array.isArray(path) ? path : path.split('.');
+  let current: any = newObj;
+
+  for (let i = 0; i < pathParts.length - 1; i++) {
+    const part = pathParts[i];
+    if (!hasOwnProperty(current, part) || (!isObject(current[part]) && !isArray(current[part]))) {
+      current[part] = {};
+    }
+    current = current[part];
+  }
+  current[pathParts[pathParts.length - 1]] = value;
+  return newObj;
+}
+
+export function deepMerge<T extends Record<string, any>>(target: T, source: Partial<T>): T {
+  const output = { ...target } as T;
+  if (isObject(target) && isObject(source)) {
+    for (const key in source) {
+      if (isObject(source[key]) && hasOwnProperty(target, key) && isObject(target[key])) {
+        (output as any)[key] = deepMerge(target[key], source[key] as any);
+      } else {
+        (output as any)[key] = source[key];
+      }
+    }
+  }
+  return output;
+}
+
+export function pipe<T>(...fns: Array<(arg: T) => T>): (arg: T) => T {
+  return (x: T) => fns.reduce((v, f) => f(v), x);
+}
+
+export function compose<T>(...fns: Array<(arg: T) => T>): (arg: T) => T {
+  return (x: T) => fns.reduceRight((v, f) => f(v), x);
+}
+
+export function range(start: number, end: number, step: number = 1): number[] {
+  if (!isNumber(start) || !isNumber(end) || !isNumber(step) || step === 0) return [];
+  const result: number[] = [];
+  if (step > 0) {
+    for (let i = start; i <= end; i += step) {
+      result.push(i);
+    }
+  } else {
+    for (let i = start; i >= end; i += step) {
+      result.push(i);
+    }
+  }
+  return result;
+}
+
+export class PerformanceTimer {
+  private startTime: number | null = null;
+  private endTime: number | null = null;
+  private static instance: PerformanceTimer;
+
+  private constructor() { }
+
+  public static getInstance(): PerformanceTimer {
+    if (!PerformanceTimer.instance) {
+      PerformanceTimer.instance = new PerformanceTimer();
+    }
+    return PerformanceTimer.instance;
+  }
+
+  public start(): void {
+    this.startTime = performance.now();
+    this.endTime = null;
+    LoggerService.getInstance().debug('Performance timer started.');
+  }
+
+  public stop(): number | null {
+    if (this.startTime === null) {
+      LoggerService.getInstance().warn('Performance timer was not started.');
+      return null;
+    }
+    this.endTime = performance.now();
+    const duration = this.endTime - this.startTime;
+    LoggerService.getInstance().debug(`Performance timer stopped. Duration: ${duration.toFixed(2)}ms`);
+    return duration;
+  }
+
+  public getDuration(): number | null {
+    if (this.startTime === null) return null;
+    if (this.endTime === null) return performance.now() - this.startTime;
+    return this.endTime - this.startTime;
+  }
+
+  public reset(): void {
+    this.startTime = null;
+    this.endTime = null;
+    LoggerService.getInstance().debug('Performance timer reset.');
+  }
+}
+
+type SubscriptionCallback<T> = (data: T) => void;
+
+export class SimplePubSubService {
+  private subscribers: Map<string, Set<SubscriptionCallback<any>>> = new Map();
+  private static instance: SimplePubSubService;
+
+  private constructor() { }
+
+  public static getInstance(): SimplePubSubService {
+    if (!SimplePubSubService.instance) {
+      SimplePubSubService.instance = new SimplePubSubService();
+    }
+    return SimplePubSubService.instance;
+  }
+
+  public publish<T>(event: string, data: T): void {
+    const eventSubscribers = this.subscribers.get(event);
+    if (eventSubscribers) {
+      eventSubscribers.forEach(callback => {
+        try {
+          callback(data);
+        } catch (error) {
+          LoggerService.getInstance().error(`Error in subscriber for event '${event}':`, error);
+        }
+      });
+    }
+  }
+
+  public subscribe<T>(event: string, callback: SubscriptionCallback<T>): () => void {
+    if (!this.subscribers.has(event)) {
+      this.subscribers.set(event, new Set());
+    }
+    this.subscribers.get(event)!.add(callback);
+    return () => this.unsubscribe(event, callback);
+  }
+
+  public unsubscribe<T>(event: string, callback: SubscriptionCallback<T>): void {
+    const eventSubscribers = this.subscribers.get(event);
+    if (eventSubscribers) {
+      eventSubscribers.delete(callback);
+      if (eventSubscribers.size === 0) {
+        this.subscribers.delete(event);
+      }
+    }
+  }
+
+  public clearAllSubscriptions(): void {
+    this.subscribers.clear();
+  }
+}
+
+export function createWorkerBlobUrl(workerFunction: Function): string | null {
+  if (!isBrowser()) return null;
+  const workerCode = `
+    self.onmessage = (${workerFunction.toString()}).bind(self);
+  `;
+  const blob = new Blob([workerCode], { type: 'application/javascript' });
+  return URL.createObjectURL(blob);
+}
+
+export function executeWorkerTask<I, O>(workerFunction: (e: MessageEvent<I>) => void, input: I): Promise<O> {
+  return new Promise((resolve, reject) => {
+    if (!isBrowser()) {
+      reject(new Error("Web Workers are only available in a browser environment."));
+      return;
+    }
+    const workerUrl = createWorkerBlobUrl(workerFunction);
+    if (!workerUrl) {
+      reject(new Error("Failed to create worker URL."));
+      return;
+    }
+    const worker = new Worker(workerUrl);
+
+    worker.onmessage = (event: MessageEvent<O>) => {
+      resolve(event.data);
+      worker.terminate();
+      URL.revokeObjectURL(workerUrl);
+    };
+
+    worker.onerror = (error) => {
+      reject(error);
+      worker.terminate();
+      URL.revokeObjectURL(workerUrl);
+    };
+
+    worker.postMessage(input);
+  });
+}
+
+export function exampleComplexComputationWorker(e: MessageEvent<{ data: number[] }>): void {
+  const numbers = e.data.data;
+  let sum = 0;
+  for (let i = 0; i < numbers.length; i++) {
+    sum += numbers[i];
+    for (let j = 0; j < 1000; j++) {
+      Math.sqrt(Math.pow(Math.sin(sum), 2) + Math.pow(Math.cos(sum), 2));
+    }
+  }
+  self.postMessage({ result: sum });
+}
+
+export function flattenDeep<T>(arr: (T | T[])[]): T[] {
+  if (!isArray(arr)) return [];
+  return arr.flat(Infinity) as T[];
+}
+
+export function compact<T>(arr: (T | null | undefined | false | '' | 0)[]): T[] {
+  if (!isArray(arr)) return [];
+  return arr.filter(Boolean) as T[];
+}
+
+export function sample<T>(arr: T[]): T | undefined {
+  if (!isArray(arr) || arr.length === 0) return undefined;
+  return arr[Math.floor(Math.random() * arr.length)];
+}
+
+export function sampleSize<T>(arr: T[], size: number = 1): T[] {
+  if (!isArray(arr) || arr.length === 0 || size <= 0) return [];
+  const shuffled = shuffleArray(arr);
+  return shuffled.slice(0, Math.min(size, arr.length));
+}
+
+export function sumBy<T>(arr: T[], iteratee: (item: T) => number): number {
+  if (!isArray(arr)) return 0;
+  return arr.reduce((acc, item) => acc + iteratee(item), 0);
+}
+
+export function meanBy<T>(arr: T[], iteratee: (item: T) => number): number {
+  if (!isArray(arr) || arr.length === 0) return 0;
+  return sumBy(arr, iteratee) / arr.length;
+}
+
+export function findLast<T>(arr: T[], predicate: (item: T, index: number, array: T[]) => boolean): T | undefined {
+  if (!isArray(arr)) return undefined;
+  for (let i = arr.length - 1; i >= 0; i--) {
+    if (predicate(arr[i], i, arr)) {
+      return arr[i];
+    }
+  }
+  return undefined;
+}
+
+export function simpleTextDiff(text1: string, text2: string): { type: 'added' | 'removed' | 'common'; value: string }[] {
+  const words1 = text1.split(/\s+/);
+  const words2 = text2.split(/\s+/);
+  const dp: number[][] = Array(words1.length + 1).fill(0).map(() => Array(words2.length + 1).fill(0));
+
+  for (let i = 1; i <= words1.length; i++) {
+    for (let j = 1; j <= words2.length; j++) {
+      if (words1[i - 1] === words2[j - 1]) {
+        dp[i][j] = 1 + dp[i - 1][j - 1];
+      } else {
+        dp[i][j] = Math.max(dp[i - 1][j], dp[i][j - 1]);
+      }
+    }
+  }
+
+  let i = words1.length;
+  let j = words2.length;
+  const result: { type: 'added' | 'removed' | 'common'; value: string }[] = [];
+
+  while (i > 0 || j > 0) {
+    if (i > 0 && j > 0 && words1[i - 1] === words2[j - 1]) {
+      result.unshift({ type: 'common', value: words1[i - 1] });
+      i--;
+      j--;
+    } else if (j > 0 && (i === 0 || dp[i][j - 1] >= dp[i - 1][j])) {
+      result.unshift({ type: 'added', value: words2[j - 1] });
+      j--;
+    } else if (i > 0 && (j === 0 || dp[i][j - 1] < dp[i - 1][j])) {
+      result.unshift({ type: 'removed', value: words1[i - 1] });
+      i--;
+    }
+  }
+  return result;
+}
+
+export function safeExecute<T, E = Error>(fn: () => T): ServiceOperationResult<T> {
+  try {
+    const data = fn();
+    return { success: true, data };
+  } catch (error: any) {
+    LoggerService.getInstance().error('Safe execution failed:', error);
+    return { success: false, error: error.message || 'Unknown error', errorCode: error.code || 500 };
+  }
+}
+
+export class MemoryMonitor {
+  private static instance: MemoryMonitor;
+  private readonly intervalId: ReturnType<typeof setInterval> | null = null;
+  private readonly thresholdMb: number;
+  private readonly onThresholdExceeded?: (currentMb: number) => void;
+
+  private constructor(thresholdMb: number = 500, onThresholdExceeded?: (currentMb: number) => void, checkIntervalMs: number = 5000) {
+    this.thresholdMb = thresholdMb;
+    this.onThresholdExceeded = onThresholdExceeded;
+
+    if (isBrowser() && window.performance && 'memory' in window.performance) {
+      this.intervalId = setInterval(() => this.checkMemoryUsage(), checkIntervalMs);
+    } else {
+      LoggerService.getInstance().warn('Memory monitoring is not available in this environment.');
+    }
+  }
+
+  public static getInstance(thresholdMb?: number, onThresholdExceeded?: (currentMb: number) => void, checkIntervalMs?: number): MemoryMonitor {
+    if (!MemoryMonitor.instance) {
+      MemoryMonitor.instance = new MemoryMonitor(thresholdMb, onThresholdExceeded, checkIntervalMs);
+    }
+    return MemoryMonitor.instance;
+  }
+
+  private checkMemoryUsage(): void {
+    if (window.performance && 'memory' in window.performance) {
+      const memory = (window.performance as any).memory;
+      const usedHeapMb = memory.usedJSHeapSize / (1024 * 1024);
+      if (usedHeapMb > this.thresholdMb) {
+        LoggerService.getInstance().warn(`Memory usage exceeded threshold: ${usedHeapMb.toFixed(2)} MB > ${this.thresholdMb} MB`);
+        this.onThresholdExceeded?.(usedHeapMb);
+      }
+    }
+  }
+
+  public getMemoryUsage(): { totalJSHeapSize: number; usedJSHeapSize: number; jsHeapSizeLimit: number } | null {
+    if (isBrowser() && window.performance && 'memory' in window.performance) {
+      return (window.performance as any).memory;
+    }
+    return null;
+  }
+
+  public stopMonitoring(): void {
+    if (this.intervalId !== null) {
+      clearInterval(this.intervalId);
+      LoggerService.getInstance().debug('Memory monitoring stopped.');
+    }
+  }
+}
+
+export function deepMapObject<T extends Record<string, any>>(obj: T, callback: (key: string, value: any, path: string[]) => any, currentPath: string[] = []): T {
+  const newObj: T = {} as T;
+  for (const key in obj) {
+    if (hasOwnProperty(obj, key)) {
+      const value = obj[key];
+      const newPath = [...currentPath, key];
+      let mappedValue = callback(key, value, newPath);
+
+      if (isObject(mappedValue) && !isArray(mappedValue)) {
+        mappedValue = deepMapObject(mappedValue, callback, newPath);
+      } else if (isArray(mappedValue)) {
+        mappedValue = mappedValue.map((item: any, index: number) => {
+          if (isObject(item) && !isArray(item)) {
+            return deepMapObject(item, callback, [...newPath, String(index)]);
+          }
+          return item;
+        });
+      }
+      newObj[key] = mappedValue;
+    }
+  }
+  return newObj;
+}
+
+export function sanitizeHtmlInput(input: string): string {
+  if (!isString(input)) return '';
+  const div = document.createElement('div');
+  div.appendChild(document.createTextNode(input));
+  return div.innerHTML;
+}
+
+export function escapeRegExp(str: string): string {
+  if (!isString(str)) return '';
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export function getRandomHexColor(): string {
+  return '#' + Math.floor(Math.random() * 16777215).toString(16).padStart(6, '0');
+}
+
+export function stringToHash(str: string): string {
+  let hash = 0;
+  for (let i = 0; i < str.length; i++) {
+    const char = str.charCodeAt(i);
+    hash = ((hash << 5) - hash) + char;
+    hash |= 0;
+  }
+  return Math.abs(hash).toString(36);
+}
+
+export function safeJsonParse<T>(jsonString: string, defaultValue: T | null = null): T | null {
+  try {
+    return JSON.parse(jsonString) as T;
+  } catch (e) {
+    LoggerService.getInstance().error('Failed to parse JSON string:', e);
+    return defaultValue;
+  }
+}
+
+export function safeJsonStringify(obj: any, defaultValue: string = 'null'): string {
+  try {
+    return JSON.stringify(obj);
+  } catch (e) {
+    LoggerService.getInstance().error('Failed to stringify object to JSON:', e);
+    return defaultValue;
+  }
+}
+
+export function stripBom(text: string): string {
+  if (!isString(text)) return '';
+  if (text.charCodeAt(0) === 0xFEFF) {
+    return text.slice(1);
+  }
+  return text;
+}
+
+export function getWeekNumber(date: Date): number {
+  if (!isDate(date)) return 0;
+  const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+  const dayNum = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+  return Math.ceil((((d.getTime() - yearStart.getTime()) / 86400000) + 1) / 7);
+}
+
+export function getQuarter(date: Date): 1 | 2 | 3 | 4 {
+  if (!isDate(date)) return 1;
+  const month = date.getMonth() + 1;
+  return (Math.ceil(month / 3)) as 1 | 2 | 3 | 4;
+}
+
+export function getFiscalYear(date: Date, fiscalStartMonth: number = 1): number {
+  if (!isDate(date)) return 0;
+  const year = date.getFullYear();
+  const month = date.getMonth() + 1;
+  return (month >= fiscalStartMonth) ? year : year - 1;
+}
+
+export function arrayEquals<T>(a: T[], b: T[], comparator?: (item1: T, item2: T) => boolean): boolean {
+  if (!isArray(a) || !isArray(b)) return false;
+  if (a.length !== b.length) return false;
+  const compare = comparator || ((x, y) => x === y);
+  for (let i = 0; i < a.length; i++) {
+    if (!compare(a[i], b[i])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function objectEquals<T extends Record<string, any>>(a: T, b: T, deep: boolean = false): boolean {
+  if (!isObject(a) || !isObject(b)) return false;
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+
+  for (const key of keysA) {
+    if (!hasOwnProperty(b, key)) return false;
+    const valA = a[key];
+    const valB = b[key];
+
+    if (deep && (isObject(valA) && isObject(valB) || isArray(valA) && isArray(valB))) {
+      if (!objectEquals(valA, valB, true)) return false;
+    } else if (valA !== valB) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function mapToObject<K extends string | number | symbol, V>(map: Map<K, V>): Record<K, V> {
+  const obj: Record<K, V> = {} as Record<K, V>;
+  map.forEach((value, key) => {
+    obj[key] = value;
+  });
+  return obj;
+}
+
+export function objectToMap<K extends string | number | symbol, V>(obj: Record<K, V>): Map<K, V> {
+  const map = new Map<K, V>();
+  for (const key in obj) {
+    if (hasOwnProperty(obj, key)) {
+      map.set(key, obj[key]);
+    }
+  }
+  return map;
+}
+
+export function factorial(n: number): number {
+  if (!isNumber(n) || n < 0 || !Number.isInteger(n)) return NaN;
+  if (n === 0) return 1;
+  let result = 1;
+  for (let i = 2; i <= n; i++) {
+    result *= i;
+  }
+  return result;
+}
+
+export function fibonacci(n: number): number {
+  if (!isNumber(n) || n < 0 || !Number.isInteger(n)) return NaN;
+  if (n === 0) return 0;
+  if (n === 1) return 1;
+  let a = 0, b = 1;
+  for (let i = 2; i <= n; i++) {
+    const next = a + b;
+    a = b;
+    b = next;
+  }
+  return b;
+}
+
+export function gcd(a: number, b: number): number {
+  if (!isNumber(a) || !isNumber(b) || !Number.isInteger(a) || !Number.isInteger(b)) return NaN;
+  a = Math.abs(a);
+  b = Math.abs(b);
+  while (b) {
+    [a, b] = [b, a % b];
+  }
+  return a;
+}
+
+export function lcm(a: number, b: number): number {
+  if (!isNumber(a) || !isNumber(b) || !Number.isInteger(a) || !Number.isInteger(b)) return NaN;
+  return (Math.abs(a * b)) / gcd(a, b);
+}
+
+export function padLeft(str: string | number, length: number, char: string = ' '): string {
+  const s = String(str);
+  return s.length >= length ? s : char.repeat(length - s.length) + s;
+}
+
+export function padRight(str: string | number, length: number, char: string = ' '): string {
+  const s = String(str);
+  return s.length >= length ? s : s + char.repeat(length - s.length);
+}
+
+export function generateRandomString(length: number, chars: string = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'): string {
+  let result = '';
+  for (let i = 0; i < length; i++) {
+    result += chars.charAt(Math.floor(Math.random() * chars.length));
+  }
+  return result;
+}
+
+export function adjustColorBrightness(hex: string, percent: number): string | null {
+  const rgb = hexToRgb(hex);
+  if (!rgb) return null;
+
+  const R = Math.min(255, Math.max(0, rgb.r + (255 * percent / 100)));
+  const G = Math.min(255, Math.max(0, rgb.g + (255 * percent / 100)));
+  const B = Math.min(255, Math.max(0, rgb.b + (255 * percent / 100)));
+
+  return rgbToHex(Math.round(R), Math.round(G), Math.round(B));
+}
+
+export function stringToDataUri(data: string, mimeType: string = 'text/plain', base64: boolean = false): string {
+  if (!isString(data)) return '';
+  const encodedData = base64 ? btoa(data) : encodeURIComponent(data);
+  const encodingPrefix = base64 ? ';base64' : '';
+  return `data:${mimeType}${encodingPrefix},${encodedData}`;
+}
+
+export function blobToDataUri(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    if (!isBrowser() || !(blob instanceof Blob)) {
+      reject(new Error("Blob to Data URI is a browser-only operation and requires a Blob object."));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.onerror = error => reject(error);
+    reader.readAsDataURL(blob);
+  });
+}
+
+export function dataUriToBlob(dataUri: string): Blob | null {
+  if (!isBrowser() || !isString(dataUri) || !dataUri.startsWith('data:')) {
+    return null;
+  }
+  const parts = dataUri.split(',');
+  const mimeMatch = parts[0].match(/:(.*?)(;base64)?$/);
+  const mimeType = mimeMatch ? mimeMatch[1] : 'application/octet-stream';
+  const isBase64 = mimeMatch && mimeMatch[2] === ';base64';
+  const data = parts[1];
+
+  let byteString = '';
+  if (isBase64) {
+    byteString = atob(data);
+  } else {
+    byteString = decodeURIComponent(data);
+  }
+
+  const ab = new ArrayBuffer(byteString.length);
+  const ia = new Uint8Array(ab);
+  for (let i = 0; i < byteString.length; i++) {
+    ia[i] = byteString.charCodeAt(i);
+  }
+  return new Blob([ab], { type: mimeType });
+}
+
+export function addQueryParamsToUrl(url: string, params: Record<string, any>): string {
+  const urlObj = new URL(url);
+  for (const key in params) {
+    if (hasOwnProperty(params, key)) {
+      urlObj.searchParams.set(key, String(params[key]));
+    }
+  }
+  return urlObj.toString();
+}
+
+export function removeQueryParamsFromUrl(url: string, paramKeys: string[]): string {
+  const urlObj = new URL(url);
+  for (const key of paramKeys) {
+    urlObj.searchParams.delete(key);
+  }
+  return urlObj.toString();
+}
+
+export async function asyncForEach<T>(array: T[], callback: (item: T, index: number, array: T[]) => Promise<void>): Promise<void> {
+  for (let index = 0; index < array.length; index++) {
+    await callback(array[index], index, array);
+  }
+}
+
+export async function asyncMap<T, U>(array: T[], callback: (item: T, index: number, array: T[]) => Promise<U>): Promise<U[]> {
+  const results: U[] = [];
+  for (let index = 0; index < array.length; index++) {
+    results.push(await callback(array[index], index, array));
+  }
+  return results;
+}
+
+export async function asyncFilter<T>(array: T[], callback: (item: T, index: number, array: T[]) => Promise<boolean>): Promise<T[]> {
+  const results: T[] = [];
+  for (let index = 0; index < array.length; index++) {
+    if (await callback(array[index], index, array)) {
+      results.push(array[index]);
+    }
+  }
+  return results;
+}
+
+export function base64ToBlob(base64: string, mimeType: string = 'application/octet-stream'): Blob | null {
+  if (!isString(base64)) return null;
+  const byteCharacters = atob(base64);
+  const byteNumbers = new Array(byteCharacters.length);
+  for (let i = 0; i < byteCharacters.length; i++) {
+    byteNumbers[i] = byteCharacters.charCodeAt(i);
+  }
+  const byteArray = new Uint8Array(byteNumbers);
+  return new Blob([byteArray], { type: mimeType });
+}
+
+export function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    if (!isBrowser() || !(blob instanceof Blob)) {
+      reject(new Error("Blob to Base64 is a browser-only operation and requires a Blob object."));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      if (typeof reader.result === 'string') {
+        resolve(reader.result.split(',')[1]);
+      } else {
+        reject(new Error("Failed to read blob as data URL."));
+      }
+    };
+    reader.onerror = error => reject(error);
+    reader.readAsDataURL(blob);
+  });
+}
+
+export function generateSecureRandomToken(length: number = 32): string {
+  if (typeof window !== 'undefined' && window.crypto && window.crypto.getRandomValues) {
+    const arr = new Uint8Array(length);
+    window.crypto.getRandomValues(arr);
+    return Array.from(arr, byte => ('0' + byte.toString(16)).slice(-2)).join('');
+  }
+  let result = '';
+  const characters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+  const charactersLength = characters.length;
+  for (let i = 0; i < length; i++) {
+    result += characters.charAt(Math.floor(Math.random() * charactersLength));
+  }
+  return result;
+}
+
+export function copyToClipboard(text: string): Promise<ServiceOperationResult<boolean>> {
+  if (!isBrowser() || !navigator.clipboard) {
+    return Promise.resolve({ success: false, error: 'Clipboard API not available or not in a browser environment.', errorCode: 500 });
+  }
+  return navigator.clipboard.writeText(text)
+    .then(() => ({ success: true, data: true }))
+    .catch(e => ({ success: false, error: e.message || 'Failed to copy to clipboard', errorCode: 500 }));
+}
+
+export function pasteFromClipboard(): Promise<ServiceOperationResult<string>> {
+  if (!isBrowser() || !navigator.clipboard) {
+    return Promise.resolve({ success: false, error: 'Clipboard API not available or not in a browser environment.', errorCode: 500 });
+  }
+  return navigator.clipboard.readText()
+    .then(text => ({ success: true, data: text }))
+    .catch(e => ({ success: false, error: e.message || 'Failed to paste from clipboard', errorCode: 500 }));
+}
+
+export function loadScript(url: string, id?: string): Promise<ServiceOperationResult<HTMLScriptElement>> {
+  return new Promise((resolve) => {
+    if (!isBrowser()) {
+      resolve({ success: false, error: 'Script loading is a browser-only operation.', errorCode: 500 });
+      return;
+    }
+    const existingScript = document.getElementById(id || url);
+    if (existingScript) {
+      resolve({ success: true, data: existingScript as HTMLScriptElement });
+      return;
+    }
+
+    const script = document.createElement('script');
+    script.src = url;
+    script.id = id || url;
+    script.async = true;
+
+    script.onload = () => resolve({ success: true, data: script });
+    script.onerror = (e) => resolve({ success: false, error: `Failed to load script: ${url}. Error: ${e}`, errorCode: 500 });
+
+    document.head.appendChild(script);
+  });
+}
+
+export function unloadScript(idOrUrl: string): ServiceOperationResult<boolean> {
+  if (!isBrowser()) {
+    return { success: false, error: 'Script unloading is a browser-only operation.', errorCode: 500 };
+  }
+  const script = document.getElementById(idOrUrl);
+  if (script && script.parentNode) {
+    script.parentNode.removeChild(script);
+    return { success: true, data: true };
+  }
+  return { success: false, error: `Script with ID or URL '${idOrUrl}' not found.`, errorCode: 404 };
+}
+
+export function differenceBy<T>(arr1: T[], arr2: T[], iteratee: (item: T) => any): T[] {
+  if (!isArray(arr1) || !isArray(arr2)) return [];
+  const mappedArr2 = new Set(arr2.map(iteratee));
+  return arr1.filter(item => !mappedArr2.has(iteratee(item)));
+}
+
+export function intersectionBy<T>(arr1: T[], arr2: T[], iteratee: (item: T) => any): T[] {
+  if (!isArray(arr1) || !isArray(arr2)) return [];
+  const mappedArr2 = new Set(arr2.map(iteratee));
+  return arr1.filter(item => mappedArr2.has(iteratee(item)));
+}
+
+export function groupBy<T, K extends PropertyKey>(arr: T[], getKey: (item: T) => K): Record<K, T[]> {
+  if (!isArray(arr)) return {} as Record<K, T[]>;
+  return arr.reduce((acc, item) => {
+    const key = getKey(item);
+    if (!acc[key]) {
+      acc[key] = [];
+    }
+    acc[key].push(item);
+    return acc;
+  }, {} as Record<K, T[]>);
+}
+
+export function isPromise<T>(value: any): value is Promise<T> {
+  return value instanceof Promise || (isObject(value) && typeof value.then === 'function');
+}
+
+export function isObservable<T>(value: any): value is Observable<T> {
+  return isObject(value) && typeof value.subscribe === 'function';
+}
+
+export function toArray<T>(value: T | T[]): T[] {
+  if (Array.isArray(value)) {
+    return value;
+  }
+  return value === undefined || value === null ? [] : [value];
+}
+
+export async function runSequentialTasks<T>(tasks: Array<() => Promise<T>>): Promise<ServiceOperationResult<T[]>> {
+  const results: T[] = [];
+  for (const task of tasks) {
+    try {
+      results.push(await task());
+    } catch (error: any) {
+      LoggerService.getInstance().error('Sequential task failed:', error);
+      return { success: false, error: error.message || 'A task failed in sequence', errorCode: 500 };
+    }
+  }
+  return { success: true, data: results };
+}
+
+export async function runParallelTasks<T>(tasks: Array<() => Promise<T>>): Promise<ServiceOperationResult<T[]>> {
+  try {
+    const results = await Promise.all(tasks.map(task => task()));
+    return { success: true, data: results };
+  } catch (error: any) {
+    LoggerService.getInstance().error('Parallel tasks failed:', error);
+    return { success: false, error: error.message || 'One or more parallel tasks failed', errorCode: 500 };
+  }
+}
+
+export function maskString(text: string, revealStart: number = 4, revealEnd: number = 4, maskChar: string = '*'): string {
+  if (!isString(text)) return '';
+  if (text.length <= revealStart + revealEnd) {
+    return text.length > 0 ? maskChar.repeat(text.length) : '';
+  }
+  const start = text.substring(0, revealStart);
+  const end = text.substring(text.length - revealEnd);
+  const maskedLength = text.length - revealStart - revealEnd;
+  return start + maskChar.repeat(maskedLength) + end;
+}
+
+export interface UserAgentInfo {
+  browser: string;
+  os: string;
+  device: string;
+  isMobile: boolean;
+  isTablet: boolean;
+  isDesktop: boolean;
+}
+
+export function parseUserAgent(userAgentString: string = isBrowser() ? navigator.userAgent : ''): UserAgentInfo {
+  const info: UserAgentInfo = {
+    browser: 'Unknown',
+    os: 'Unknown',
+    device: 'Unknown',
+    isMobile: false,
+    isTablet: false,
+    isDesktop: true,
+  };
+
+  if (!isNonEmptyString(userAgentString)) return info;
+
+  if (/Windows/.test(userAgentString)) info.os = 'Windows';
+  else if (/Mac|iOS|iPad|iPhone/.test(userAgentString)) info.os = 'macOS/iOS';
+  else if (/Android/.test(userAgentString)) info.os = 'Android';
+  else if (/Linux/.test(userAgentString)) info.os = 'Linux';
+
+  if (/Chrome/.test(userAgentString) && !/Edge/.test(userAgentString)) info.browser = 'Chrome';
+  else if (/Firefox/.test(userAgentString)) info.browser = 'Firefox';
+  else if (/Safari/.test(userAgentString) && !/Chrome/.test(userAgentString)) info.browser = 'Safari';
+  else if (/Edge/.test(userAgentString)) info.browser = 'Edge';
+  else if (/MSIE|Trident/.test(userAgentString)) info.browser = 'IE';
+
+  info.isMobile = /(iPhone|iPod|Android|BlackBerry|Opera Mini|Windows Phone)/i.test(userAgentString);
+  info.isTablet = /(iPad|Android)/i.test(userAgentString) && !info.isMobile;
+  info.isDesktop = !info.isMobile && !info.isTablet;
+
+  if (info.isMobile) info.device = 'Mobile';
+  else if (info.isTablet) info.device = 'Tablet';
+  else if (info.isDesktop) info.device = 'Desktop';
+
+  return info;
+}
+
+export function calculateHashForObject(obj: any): string {
+  const jsonString = safeJsonStringify(obj);
+  return stringToHash(jsonString);
+}
+
+export function isValidHttpUrl(str: string): boolean {
+  try {
+    const url = new URL(str);
+    return url.protocol === 'http:' || url.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+export function isValidIpAddress(ip: string): boolean {
+  const ipv4Regex = /^(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$/;
+  const ipv6Regex = /^(([0-9a-fA-F]{1,4}:){7,7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:)|fe80:(:[0-9a-fA-F]{0,4}){0,4}%[0-9a-zA-Z]{1,}|::(ffff(:0{1,4}){0,1}:){0,1}((25[0-5]|2[0-4][0-9]|[01]{0,1}[0-9]{1,2})\.){3,3}(25[0-5]|2[0-4][0-9]|[01]{0,1}[0-9]{1,2})|([0-9a-fA-F]{1,4}:){1,4}:((25[0-5]|2[0-4][0-9]|[01]{0,1}[0-9]{1,2})\.){3,3}(25[0-5]|2[0-4][0-9]|[01]{0,1}[0-9]{1,2}))$/;
+  return ipv4Regex.test(ip) || ipv6Regex.test(ip);
+}
+
+export function ensureUniqueString(base: string, existing: Set<string>, suffixGenerator: (i: number) => string = i => `-${i}`): string {
+  if (!existing.has(base)) {
+    return base;
+  }
+  let i = 1;
+  let newName = `${base}${suffixGenerator(i)}`;
+  while (existing.has(newName)) {
+    i++;
+    newName = `${base}${suffixGenerator(i)}`;
+  }
+  return newName;
+}
+
+export function identity<T>(x: T): T {
+  return x;
+}
+
+export function constant<T>(x: T): () => T {
+  return () => x;
+}
+
+export function escapeXml(str: string): string {
+  return str.replace(/[<>&'"]/g, function (c) {
+    switch (c) {
+      case '<': return '&lt;';
+      case '>': return '&gt;';
+      case '&': return '&amp;';
+      case "'": return '&apos;';
+      case '"': return '&quot;';
+    }
+    return '';
+  });
+}
+
+export function unescapeXml(str: string): string {
+  return str.replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&')
+    .replace(/&apos;/g, "'")
+    .replace(/&quot;/g, '"');
+}
+
+export function calculateTax(amount: number, taxRate: number): number {
+  if (!isNumber(amount) || !isNumber(taxRate) || taxRate < 0) return 0;
+  return amount * (taxRate / 100);
+}
+
+export function calculateTotalWithTax(amount: number, taxRate: number): number {
+  return amount + calculateTax(amount, taxRate);
+}
+
+export function applyCoupon(originalPrice: number, couponCode: string): number {
+  const knownCoupons: Record<string, number> = {
+    'SAVE10': 0.10,
+    'BIGSALE20': 0.20,
+    'FREESHIP': 0,
+  };
+  const discountRate = knownCoupons[couponCode.toUpperCase()] || 0;
+  if (couponCode.toUpperCase() === 'FREESHIP') {
+    return originalPrice;
+  }
+  return originalPrice * (1 - discountRate);
+}
+
+export function getStartOfDay(date: Date): Date {
+  const d = new Date(date);
+  d.setHours(0, 0, 0, 0);
+  return d;
+}
+
+export function getEndOfDay(date: Date): Date {
+  const d = new Date(date);
+  d.setHours(23, 59, 59, 999);
+  return d;
+}
+
+export function getStartOfWeek(date: Date, startDay: 0 | 1 | 2 | 3 | 4 | 5 | 6 = 0): Date {
+  const d = new Date(date);
+  const day = d.getDay();
+  const diff = d.getDate() - day + (day === 0 ? (startDay === 0 ? 0 : -6) : startDay);
+  d.setDate(diff);
+  d.setHours(0, 0, 0, 0);
+  return d;
+}
+
+export function getEndOfWeek(date: Date, endDay: 0 | 1 | 2 | 3 | 4 | 5 | 6 = 6): Date {
+  const d = new Date(date);
+  const day = d.getDay();
+  const diff = d.getDate() + (endDay === 6 ? (6 - day) : (endDay - day));
+  d.setDate(diff);
+  d.setHours(23, 59, 59, 999);
+  return d;
+}
+
+export function getStartOfMonth(date: Date): Date {
+  const d = new Date(date);
+  d.setDate(1);
+  d.setHours(0, 0, 0, 0);
+  return d;
+}
+
+export function getEndOfMonth(date: Date): Date {
+  const d = new Date(date);
+  d.setMonth(d.getMonth() + 1, 0);
+  d.setHours(23, 59, 59, 999);
+  return d;
+}
+
+export function getDaysInMonth(year: number, month: number): number {
+  if (!isNumber(year) || !isNumber(month)) return 0;
+  return new Date(year, month + 1, 0).getDate();
+}
+
+export function findLastIndex<T>(array: T[], predicate: (value: T, index: number, obj: T[]) => unknown): number {
+  if (!isArray(array)) return -1;
+  for (let i = array.length - 1; i >= 0; i--) {
+    if (predicate(array[i], i, array)) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+export function getEnvVar(key: string, defaultValue?: string): string | undefined {
+  if (typeof process !== 'undefined' && process.env) {
+    return process.env[key] || defaultValue;
+  }
+  return defaultValue;
+}
+
+export function calculateThumbnailSize(originalWidth: number, originalHeight: number, maxWidth: number, maxHeight: number): { width: number, height: number } {
+  if (!isPositiveNumber(originalWidth) || !isPositiveNumber(originalHeight) || !isPositiveNumber(maxWidth) || !isPositiveNumber(maxHeight)) {
+    return { width: 0, height: 0 };
+  }
+  const aspectRatio = originalWidth / originalHeight;
+  let newWidth = maxWidth;
+  let newHeight = maxHeight;
+
+  if (originalWidth > originalHeight) {
+    newHeight = maxWidth / aspectRatio;
+    if (newHeight > maxHeight) {
+      newHeight = maxHeight;
+      newWidth = maxHeight * aspectRatio;
+    }
+  } else {
+    newWidth = maxHeight * aspectRatio;
+    if (newWidth > maxWidth) {
+      newWidth = maxWidth;
+      newHeight = maxWidth / aspectRatio;
+    }
+  }
+  return { width: Math.round(newWidth), height: Math.round(newHeight) };
+}
+
+export class ConfigurationManager {
+  private static instance: ConfigurationManager;
+  private configSource: Record<string, any> = {};
+
+  private constructor() {
+    this.loadInitialConfig();
+  }
+
+  public static getInstance(): ConfigurationManager {
+    if (!ConfigurationManager.instance) {
+      ConfigurationManager.instance = new ConfigurationManager();
+    }
+    return ConfigurationManager.instance;
+  }
+
+  private loadInitialConfig(): void {
+    if (typeof window !== 'undefined' && (window as any)._appConfig) {
+      this.configSource = (window as any)._appConfig;
+    } else {
+      this.configSource = {
+        apiEndpoint: 'https://default.api.example.com',
+        defaultLocale: 'en-US',
+        logLevel: 'INFO',
+        retryAttempts: 3,
+        enableAnalytics: true,
+      };
+    }
+    LoggerService.getInstance().info('ConfigurationManager initialized with default/initial config.');
+  }
+
+  public get<T>(key: string, defaultValue?: T): T {
+    const value = getNestedProperty(this.configSource, key);
+    return (value !== undefined ? value : defaultValue) as T;
+  }
+
+  public set(key: string, value: any): ServiceOperationResult<boolean> {
+    try {
+      this.configSource = setNestedProperty(this.configSource, key, value);
+      LoggerService.getInstance().info(`Configuration updated: ${key} = ${value}`);
+      return { success: true, data: true };
+    } catch (e: any) {
+      return { success: false, error: `Failed to set config key ${key}: ${e.message}`, errorCode: 500 };
+    }
+  }
+
+  public getAll(): Readonly<Record<string, any>> {
+    return deepClone(this.configSource);
+  }
+
+  public merge(newConfig: Record<string, any>): ServiceOperationResult<boolean> {
+    try {
+      this.configSource = deepMerge(this.configSource, newConfig);
+      LoggerService.getInstance().info('Configuration merged with new settings.');
+      return { success: true, data: true };
+    } catch (e: any) {
+      return { success: false, error: `Failed
